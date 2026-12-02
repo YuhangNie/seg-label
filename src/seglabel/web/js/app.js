@@ -55,6 +55,7 @@
     scale: 1,
     offsetX: 0,
     offsetY: 0,
+    navMode: localStorage.getItem("seglabel_nav_mode") || "auto", // auto | trackpad | mouse
 
     spaceDown: false,
     panning: false,
@@ -875,7 +876,10 @@
     if (toolName !== "polygon") state.polyDraft = [];
     document.querySelectorAll(".tb-btn[data-tool]").forEach((b) => b.classList.toggle("active", b.dataset.tool === toolName));
     $("brushHud").classList.toggle("hidden", toolName !== "brush" && toolName !== "eraser");
-    if (canvasCtrl) canvasCtrl.draw();
+    if (canvasCtrl) {
+      canvasCtrl.updateCursor();
+      canvasCtrl.draw();
+    }
   }
 
   function renderInstanceList() {
@@ -908,6 +912,12 @@
           state.selectedIds = new Set([inst.id]);
         }
         renderAll();
+      });
+      row.addEventListener("dblclick", (e) => {
+        if (e.target.classList.contains("inst-rm")) return;
+        state.selectedIds = new Set([inst.id]);
+        renderAll();
+        if (inst.bbox && canvasCtrl) canvasCtrl.focusBbox(inst.bbox, true);
       });
       row.querySelector(".inst-rm").addEventListener("click", (e) => {
         e.stopPropagation();
@@ -974,7 +984,11 @@
         getClassInfo,
         pushUndo,
         clearRoiPreview,
-        onZoomChange: (s) => { $("statusZoom").textContent = `${Math.round(s * 100)}%`; },
+        onZoomChange: (s) => {
+          const pct = `${Math.round(s * 100)}%`;
+          $("statusZoom").textContent = pct;
+          $("btnZoomReset").textContent = pct;
+        },
         onCursorMove: (x, y) => { $("statusCursor").textContent = `XY: ${Math.round(x)}, ${Math.round(y)}`; },
         onSelectionChange: () => renderAll(),
         onMutated: () => { renderAll(); scheduleSave(); },
@@ -1130,7 +1144,31 @@
       $("btnToggleCandidates").classList.toggle("active", state.showCandidates);
       canvasCtrl.draw();
     });
-    $("btnFitView").addEventListener("click", () => canvasCtrl.fitView());
+    $("btnFitView").addEventListener("click", () => canvasCtrl.fitView(true));
+    $("btnFocusSel").addEventListener("click", () => canvasCtrl.focusSelection());
+    $("btnZoomIn").addEventListener("click", () => canvasCtrl.zoomBy(1.35, null, true));
+    $("btnZoomOut").addEventListener("click", () => canvasCtrl.zoomBy(1 / 1.35, null, true));
+    $("btnZoomReset").addEventListener("click", () => canvasCtrl.setZoom(1.0, null, true));
+
+    const navLabels = { auto: "手势: 自动", trackpad: "手势: 触控板", mouse: "手势: 鼠标" };
+    const navOrder = ["auto", "trackpad", "mouse"];
+    const syncNavBtn = () => {
+      $("btnNavMode").textContent = navLabels[state.navMode] || navLabels.auto;
+    };
+    syncNavBtn();
+    $("btnNavMode").addEventListener("click", () => {
+      const next = navOrder[(navOrder.indexOf(state.navMode) + 1) % navOrder.length];
+      state.navMode = next;
+      localStorage.setItem("seglabel_nav_mode", next);
+      syncNavBtn();
+      const desc = next === "auto"
+        ? "自动适配：双指平移 / 捏合缩放 / 鼠标滚轮缩放"
+        : next === "trackpad"
+        ? "触控板模式：双指滑动平移，双指捏合缩放"
+        : "鼠标模式：滚轮直接缩放，右键按住拖动平移";
+      toast(desc);
+    });
+
     $("btnUndo").addEventListener("click", undo);
     $("btnRedo").addEventListener("click", redo);
     $("btnDownloadVis").addEventListener("click", async () => {
@@ -1346,7 +1384,7 @@
 
       if (e.code === "Space") {
         state.spaceDown = true;
-        $("mainCanvas").style.cursor = "grab";
+        if (canvasCtrl) canvasCtrl.updateCursor();
         e.preventDefault();
         return;
       }
@@ -1375,13 +1413,20 @@
 
       switch (key) {
         case "q": setTool("select"); break;
+        case "g": setTool("pan"); break;
         case "w": setTool("quick"); break;
         case "r": setTool("roi"); break;
         case "v": setTool("vertex"); break;
         case "b": setTool("brush"); break;
         case "e": setTool("eraser"); break;
         case "p": setTool("polygon"); break;
-        case "f": canvasCtrl.fitView(); break;
+        case "f": canvasCtrl.fitView(true); break;
+        case "z": canvasCtrl.focusSelection(); break;
+        case "=":
+        case "+": canvasCtrl.zoomBy(1.35, state.mouseScreen, true); break;
+        case "-":
+        case "_": canvasCtrl.zoomBy(1 / 1.35, state.mouseScreen, true); break;
+        case "0": canvasCtrl.setZoom(1.0, state.mouseScreen, true); break;
         case "h": $("btnToggleProb").click(); break;
         case "t": $("btnToggleCandidates").click(); break;
         case "i": runSegmentSingle(false, false); break;
@@ -1426,8 +1471,13 @@
     window.addEventListener("keyup", (e) => {
       if (e.code === "Space") {
         state.spaceDown = false;
-        $("mainCanvas").style.cursor = "crosshair";
+        if (canvasCtrl) canvasCtrl.updateCursor();
       }
+    });
+    window.addEventListener("blur", () => {
+      state.spaceDown = false;
+      state.panning = false;
+      if (canvasCtrl) canvasCtrl.updateCursor();
     });
   }
 

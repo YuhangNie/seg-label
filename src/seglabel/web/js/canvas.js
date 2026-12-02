@@ -1,4 +1,4 @@
-/** 高精度 HTML5 Canvas 渲染与几何交互控制器 */
+/** 高精度 HTML5 Canvas 渲染、平滑视角控制（触控板/鼠标自适应、右键平移、一键聚焦、导航缩略图）与几何交互控制器 */
 window.CanvasController = (() => {
   function hexToRgba(hex, alpha) {
     const clean = (hex || "#94a3b8").replace("#", "");
@@ -45,6 +45,13 @@ window.CanvasController = (() => {
   function create({ canvas, wrapper, state, callbacks }) {
     const ctx = canvas.getContext("2d");
 
+    // 视角动画与缩略图导航内部状态
+    let animFrame = null;
+    let minimapRect = null; // {x, y, w, h}
+    let draggingMinimap = false;
+    let rightPanState = null; // {sx, sy, ix, iy, ox, oy, moved}
+    let lastWheelPanTs = 0;
+
     function screenToImage(sx, sy) {
       return [(sx - state.offsetX) / state.scale, (sy - state.offsetY) / state.scale];
     }
@@ -55,6 +62,167 @@ window.CanvasController = (() => {
 
     function clampImg(x, y) {
       return [Math.max(0, Math.min(state.imgW, x)), Math.max(0, Math.min(state.imgH, y))];
+    }
+
+    function getFitScale() {
+      if (!state.imgW || !state.imgH) return 1;
+      const rect = wrapper.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return 1;
+      const pad = 28;
+      return Math.max(0.05, Math.min((rect.width - pad * 2) / state.imgW, (rect.height - pad * 2) / state.imgH));
+    }
+
+    /** 防止把整张图片完全拖出画布丢失视野 */
+    function clampOffsets() {
+      if (!state.imgW || !state.imgH) return;
+      const rect = wrapper.getBoundingClientRect();
+      const dw = state.imgW * state.scale;
+      const dh = state.imgH * state.scale;
+      const margin = Math.min(90, dw * 0.45, dh * 0.45);
+      const minX = margin - dw;
+      const maxX = rect.width - margin;
+      const minY = margin - dh;
+      const maxY = rect.height - margin;
+      state.offsetX = Math.max(minX, Math.min(maxX, state.offsetX));
+      state.offsetY = Math.max(minY, Math.min(maxY, state.offsetY));
+    }
+
+    function cancelAnim() {
+      if (animFrame !== null) {
+        cancelAnimationFrame(animFrame);
+        animFrame = null;
+      }
+    }
+
+    function animateViewTo(targetScale, targetOx, targetOy, durationMs = 170) {
+      cancelAnim();
+      const s0 = state.scale, ox0 = state.offsetX, oy0 = state.offsetY;
+      const start = performance.now();
+      const tick = (now) => {
+        const t = Math.min(1, (now - start) / durationMs);
+        const ease = 1 - Math.pow(1 - t, 3); // cubic ease-out
+        state.scale = s0 + (targetScale - s0) * ease;
+        state.offsetX = ox0 + (targetOx - ox0) * ease;
+        state.offsetY = oy0 + (targetOy - oy0) * ease;
+        clampOffsets();
+        callbacks.onZoomChange(state.scale);
+        draw();
+        if (t < 1) animFrame = requestAnimationFrame(tick);
+        else animFrame = null;
+      };
+      animFrame = requestAnimationFrame(tick);
+    }
+
+    function fitView(animate = false) {
+      if (!state.imgW || !state.imgH) return;
+      const rect = wrapper.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return;
+      const s = getFitScale();
+      const ox = (rect.width - state.imgW * s) / 2;
+      const oy = (rect.height - state.imgH * s) / 2;
+      if (animate) {
+        animateViewTo(s, ox, oy);
+      } else {
+        cancelAnim();
+        state.scale = s;
+        state.offsetX = ox;
+        state.offsetY = oy;
+        callbacks.onZoomChange(state.scale);
+        draw();
+      }
+    }
+
+    /** 以指定屏幕点（默认当前光标或画布中心）为锚点缩放 */
+    function zoomBy(factor, anchorScreen = null, animate = false) {
+      if (!state.imgEl) return;
+      const rect = wrapper.getBoundingClientRect();
+      const [sx, sy] = anchorScreen || state.mouseScreen || [rect.width / 2, rect.height / 2];
+      const [ix, iy] = screenToImage(sx, sy);
+      const nextScale = Math.max(0.08, Math.min(25, state.scale * factor));
+      const nextOx = sx - ix * nextScale;
+      const nextOy = sy - iy * nextScale;
+      if (animate) {
+        animateViewTo(nextScale, nextOx, nextOy, 130);
+      } else {
+        cancelAnim();
+        state.scale = nextScale;
+        state.offsetX = nextOx;
+        state.offsetY = nextOy;
+        clampOffsets();
+        callbacks.onZoomChange(state.scale);
+        draw();
+      }
+    }
+
+    /** 缩放到绝对倍率（如 1.0 = 100% 原图比例） */
+    function setZoom(targetScale, anchorScreen = null, animate = true) {
+      if (!state.imgEl) return;
+      const rect = wrapper.getBoundingClientRect();
+      const [sx, sy] = anchorScreen || state.mouseScreen || [rect.width / 2, rect.height / 2];
+      const [ix, iy] = screenToImage(sx, sy);
+      const nextScale = Math.max(0.08, Math.min(25, targetScale));
+      const nextOx = sx - ix * nextScale;
+      const nextOy = sy - iy * nextScale;
+      if (animate) animateViewTo(nextScale, nextOx, nextOy, 160);
+      else {
+        cancelAnim();
+        state.scale = nextScale;
+        state.offsetX = nextOx;
+        state.offsetY = nextOy;
+        clampOffsets();
+        callbacks.onZoomChange(state.scale);
+        draw();
+      }
+    }
+
+    /** 平滑聚焦到指定外接框 [x1, y1, x2, y2] */
+    function focusBbox(bbox, animate = true) {
+      if (!state.imgEl || !bbox) return;
+      const rect = wrapper.getBoundingClientRect();
+      const bw = Math.max(bbox[2] - bbox[0], 12);
+      const bh = Math.max(bbox[3] - bbox[1], 12);
+      const cx = (bbox[0] + bbox[2]) / 2;
+      const cy = (bbox[1] + bbox[3]) / 2;
+      // 保留约 40% 周边上下文，便于看清边缘，最高 14x
+      const targetScale = Math.max(
+        getFitScale(),
+        Math.min(14, (rect.width * 0.58) / bw, (rect.height * 0.58) / bh)
+      );
+      const targetOx = rect.width / 2 - cx * targetScale;
+      const targetOy = rect.height / 2 - cy * targetScale;
+      if (animate) animateViewTo(targetScale, targetOx, targetOy, 190);
+      else {
+        cancelAnim();
+        state.scale = targetScale;
+        state.offsetX = targetOx;
+        state.offsetY = targetOy;
+        clampOffsets();
+        callbacks.onZoomChange(state.scale);
+        draw();
+      }
+    }
+
+    /** 智能聚焦：有选中实例则聚焦选中实例；无选中则在 4x 光标放大与适应全图间切换 */
+    function focusSelection() {
+      if (!state.imgEl) return;
+      const selected = state.instances.filter((x) => state.selectedIds.has(x.id) && x.bbox);
+      if (selected.length) {
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (const inst of selected) {
+          minX = Math.min(minX, inst.bbox[0]);
+          minY = Math.min(minY, inst.bbox[1]);
+          maxX = Math.max(maxX, inst.bbox[2]);
+          maxY = Math.max(maxY, inst.bbox[3]);
+        }
+        focusBbox([minX, minY, maxX, maxY], true);
+        return;
+      }
+      const fitS = getFitScale();
+      if (state.scale > fitS * 1.6) {
+        fitView(true);
+      } else {
+        setZoom(Math.max(fitS * 4, 2.5), state.mouseScreen, true);
+      }
     }
 
     function getVisibleInstances() {
@@ -92,16 +260,16 @@ window.CanvasController = (() => {
       return bestIdx;
     }
 
-    function fitView() {
-      if (!state.imgW || !state.imgH) return;
-      const rect = wrapper.getBoundingClientRect();
-      if (rect.width < 10 || rect.height < 10) return;
-      const pad = 28;
-      state.scale = Math.max(0.05, Math.min((rect.width - pad * 2) / state.imgW, (rect.height - pad * 2) / state.imgH));
-      state.offsetX = (rect.width - state.imgW * state.scale) / 2;
-      state.offsetY = (rect.height - state.imgH * state.scale) / 2;
-      callbacks.onZoomChange(state.scale);
-      draw();
+    function updateCursor() {
+      if (state.panning || (rightPanState && rightPanState.moved) || draggingMinimap) {
+        canvas.style.cursor = "grabbing";
+      } else if (state.spaceDown || state.tool === "pan") {
+        canvas.style.cursor = "grab";
+      } else if (state.tool === "select") {
+        canvas.style.cursor = "default";
+      } else {
+        canvas.style.cursor = "crosshair";
+      }
     }
 
     function drawPolyPath(poly) {
@@ -116,12 +284,85 @@ window.CanvasController = (() => {
       ctx.closePath();
     }
 
+    function drawMinimap(rect) {
+      const fitS = getFitScale();
+      if (!state.imgEl || state.scale <= fitS * 1.25 || rect.width < 420 || rect.height < 300) {
+        minimapRect = null;
+        return;
+      }
+      const maxW = 148;
+      const aspect = state.imgH / Math.max(state.imgW, 1);
+      const mw = maxW;
+      const mh = Math.min(115, Math.round(maxW * aspect));
+      const pad = 14;
+      const mx = pad;
+      const my = rect.height - mh - pad;
+      minimapRect = { x: mx, y: my, w: mw, h: mh };
+
+      ctx.save();
+      // 外框与阴影
+      ctx.shadowColor = "rgba(15, 23, 42, 0.20)";
+      ctx.shadowBlur = 12;
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(mx - 3, my - 3, mw + 6, mh + 6);
+      ctx.shadowBlur = 0;
+
+      ctx.drawImage(state.imgEl, mx, my, mw, mh);
+
+      // 计算当前视口在原图上的可见矩形
+      const [vx0, vy0] = screenToImage(0, 0);
+      const [vx1, vy1] = screenToImage(rect.width, rect.height);
+      const rx0 = mx + (Math.max(0, vx0) / state.imgW) * mw;
+      const ry0 = my + (Math.max(0, vy0) / state.imgH) * mh;
+      const rx1 = mx + (Math.min(state.imgW, vx1) / state.imgW) * mw;
+      const ry1 = my + (Math.min(state.imgH, vy1) / state.imgH) * mh;
+
+      // 遮罩非视口区域，突出当前视野框
+      ctx.fillStyle = "rgba(15, 23, 42, 0.35)";
+      ctx.fillRect(mx, my, mw, Math.max(0, ry0 - my));
+      ctx.fillRect(mx, ry1, mw, Math.max(0, my + mh - ry1));
+      ctx.fillRect(mx, ry0, Math.max(0, rx0 - mx), Math.max(0, ry1 - ry0));
+      ctx.fillRect(rx1, ry0, Math.max(0, mx + mw - rx1), Math.max(0, ry1 - ry0));
+
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 1.8;
+      ctx.strokeRect(rx0, ry0, Math.max(4, rx1 - rx0), Math.max(4, ry1 - ry0));
+
+      ctx.strokeStyle = "#cbd5e1";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(mx - 3, my - 3, mw + 6, mh + 6);
+      ctx.restore();
+    }
+
+    function teleportViaMinimap(sx, sy) {
+      if (!minimapRect || !state.imgEl) return;
+      const rect = wrapper.getBoundingClientRect();
+      const nx = Math.max(0, Math.min(1, (sx - minimapRect.x) / minimapRect.w));
+      const ny = Math.max(0, Math.min(1, (sy - minimapRect.y) / minimapRect.h));
+      const targetIx = nx * state.imgW;
+      const targetIy = ny * state.imgH;
+      cancelAnim();
+      state.offsetX = rect.width / 2 - targetIx * state.scale;
+      state.offsetY = rect.height / 2 - targetIy * state.scale;
+      clampOffsets();
+      draw();
+    }
+
+    function hitMinimap(sx, sy) {
+      if (!minimapRect) return false;
+      return (
+        sx >= minimapRect.x - 4 &&
+        sx <= minimapRect.x + minimapRect.w + 4 &&
+        sy >= minimapRect.y - 4 &&
+        sy <= minimapRect.y + minimapRect.h + 4
+      );
+    }
+
     function draw() {
       const rect = wrapper.getBoundingClientRect();
       ctx.clearRect(0, 0, rect.width, rect.height);
       if (!state.imgEl) return;
 
-      // 浅色画布上给图片加细腻投影框，视觉干净柔和
       const dw = state.imgW * state.scale;
       const dh = state.imgH * state.scale;
       ctx.save();
@@ -283,6 +524,9 @@ window.CanvasController = (() => {
         });
         ctx.restore();
       }
+
+      // 放大时自动绘制左下角可交互导航缩略图
+      drawMinimap(rect);
     }
 
     function getPos(e) {
@@ -295,30 +539,30 @@ window.CanvasController = (() => {
       const [sx, sy] = getPos(e);
       const [ix, iy] = screenToImage(sx, sy);
 
-      if (e.button === 1 || (state.spaceDown && e.button === 0)) {
-        state.panning = true;
-        state.panStart = { sx, sy, ox: state.offsetX, oy: state.offsetY };
+      // 点击左下角导航缩略图 -> 直接定位视角
+      if (e.button === 0 && hitMinimap(sx, sy)) {
+        draggingMinimap = true;
+        teleportViaMinimap(sx, sy);
+        updateCursor();
         e.preventDefault();
         return;
       }
 
+      // 中键 / 空格+左键 / 抓手工具左键 -> 平移视角
+      if (e.button === 1 || (e.button === 0 && (state.spaceDown || state.tool === "pan"))) {
+        cancelAnim();
+        state.panning = true;
+        state.panStart = { sx, sy, ox: state.offsetX, oy: state.offsetY };
+        updateCursor();
+        e.preventDefault();
+        return;
+      }
+
+      // 右键：按住拖动 (>4px) 随时平移视角；短按 (<4px) 在快筛/顶点模式下执行删除
       if (e.button === 2) {
         e.preventDefault();
-        if (state.tool === "quick") {
-          const hit = hitTestInstance(ix, iy);
-          if (hit) callbacks.onDeleteSingle(hit.id);
-        } else if (state.tool === "vertex") {
-          const sel = getSingleSelected();
-          if (sel && sel.polygon.length > 3) {
-            const vIdx = findVertexHit(sx, sy, sel);
-            if (vIdx !== -1) {
-              callbacks.pushUndo();
-              sel.polygon.splice(vIdx, 1);
-              Object.assign(sel, computeBboxArea(sel.polygon), { edited: true });
-              callbacks.onMutated();
-            }
-          }
-        }
+        cancelAnim();
+        rightPanState = { sx, sy, ix, iy, ox: state.offsetX, oy: state.offsetY, moved: false };
         return;
       }
 
@@ -391,9 +635,31 @@ window.CanvasController = (() => {
       state.mouseImg = [ix, iy];
       callbacks.onCursorMove(ix, iy);
 
+      if (draggingMinimap) {
+        teleportViaMinimap(sx, sy);
+        return;
+      }
+
+      if (rightPanState) {
+        const dx = sx - rightPanState.sx;
+        const dy = sy - rightPanState.sy;
+        if (!rightPanState.moved && Math.hypot(dx, dy) > 4) {
+          rightPanState.moved = true;
+          updateCursor();
+        }
+        if (rightPanState.moved) {
+          state.offsetX = rightPanState.ox + dx;
+          state.offsetY = rightPanState.oy + dy;
+          clampOffsets();
+          draw();
+        }
+        return;
+      }
+
       if (state.panning && state.panStart) {
         state.offsetX = state.panStart.ox + (sx - state.panStart.sx);
         state.offsetY = state.panStart.oy + (sy - state.panStart.sy);
+        clampOffsets();
         draw();
         return;
       }
@@ -430,9 +696,41 @@ window.CanvasController = (() => {
     });
 
     window.addEventListener("mouseup", () => {
+      if (draggingMinimap) {
+        draggingMinimap = false;
+        updateCursor();
+        return;
+      }
+
+      if (rightPanState) {
+        const rp = rightPanState;
+        rightPanState = null;
+        updateCursor();
+        if (!rp.moved) {
+          // 右键短按：保持快筛删实例 & 顶点删点
+          if (state.tool === "quick") {
+            const hit = hitTestInstance(rp.ix, rp.iy);
+            if (hit) callbacks.onDeleteSingle(hit.id);
+          } else if (state.tool === "vertex") {
+            const sel = getSingleSelected();
+            if (sel && sel.polygon.length > 3) {
+              const vIdx = findVertexHit(rp.sx, rp.sy, sel);
+              if (vIdx !== -1) {
+                callbacks.pushUndo();
+                sel.polygon.splice(vIdx, 1);
+                Object.assign(sel, computeBboxArea(sel.polygon), { edited: true });
+                callbacks.onMutated();
+              }
+            }
+          }
+        }
+        return;
+      }
+
       if (state.panning) {
         state.panning = false;
         state.panStart = null;
+        updateCursor();
         return;
       }
       if (state.marquee) {
@@ -473,6 +771,7 @@ window.CanvasController = (() => {
       if (!state.imgEl) return;
       const [sx, sy] = getPos(e);
       const [ix, iy] = screenToImage(sx, sy);
+
       if (state.tool === "polygon") {
         callbacks.onFinishPolygon();
         return;
@@ -496,20 +795,70 @@ window.CanvasController = (() => {
           sel.edited = true;
           callbacks.onMutated();
         }
+        return;
+      }
+
+      // 选择 / 抓手模式下双击目标直接聚焦放大，双击空白处复位适应全图
+      if (state.tool === "select" || state.tool === "pan") {
+        const hit = hitTestInstance(ix, iy);
+        if (hit && hit.bbox) {
+          state.selectedIds = new Set([hit.id]);
+          callbacks.onSelectionChange();
+          focusBbox(hit.bbox, true);
+        } else {
+          fitView(true);
+        }
       }
     });
 
+    /**
+     * 丝滑触控板 + 鼠标滚轮适配（Figma 风格）：
+     * - 双指捏合 (ctrlKey) / Ctrl+滚轮：丝滑比例缩放（以光标为锚点）
+     * - 触控板双指滑动（含横向 deltaX 或精细小步长 deltaY）或「触控板模式」：平滑平移视角
+     * - 普通鼠标滚轮（离散步进）或「鼠标缩放模式」：平滑比例缩放（按幅度计算，绝不暴跳）
+     */
     canvas.addEventListener("wheel", (e) => {
       if (!state.imgEl) return;
       e.preventDefault();
+      cancelAnim();
+
       const [sx, sy] = getPos(e);
-      const [ix, iy] = screenToImage(sx, sy);
-      const next = Math.max(0.1, Math.min(25, state.scale * (e.deltaY < 0 ? 1.18 : 1 / 1.18)));
-      state.offsetX = sx - ix * next;
-      state.offsetY = sy - iy * next;
-      state.scale = next;
-      callbacks.onZoomChange(next);
-      draw();
+      const navMode = state.navMode || "auto"; // auto | trackpad | mouse
+      const now = performance.now();
+
+      // 规范化 delta（处理 Firefox/Windows 行模式 deltaMode=1）
+      const unit = e.deltaMode === 1 ? 24 : e.deltaMode === 2 ? 320 : 1;
+      const dx = e.deltaX * unit;
+      const dy = e.deltaY * unit;
+
+      // 1. 双指捏合 (macOS 触控板) 或按住 Ctrl/Cmd + 滚轮 -> 始终精准缩放
+      if (e.ctrlKey || e.metaKey) {
+        const clamped = Math.max(-80, Math.min(80, dy));
+        const factor = Math.exp(-clamped * 0.0085);
+        zoomBy(factor, [sx, sy], false);
+        return;
+      }
+
+      // 2. 判断当前事件是触控板双指平移还是鼠标滚轮缩放
+      const looksLikeTrackpad =
+        Math.abs(dx) > 0 ||
+        (e.deltaMode === 0 && (Math.abs(dy) < 48 || now - lastWheelPanTs < 140));
+
+      const shouldPan = navMode === "trackpad" || (navMode === "auto" && looksLikeTrackpad);
+
+      if (shouldPan) {
+        lastWheelPanTs = now;
+        state.offsetX -= dx;
+        state.offsetY -= dy;
+        clampOffsets();
+        draw();
+        return;
+      }
+
+      // 3. 普通鼠标滚轮：平滑比例缩放（不再按事件次数暴跳）
+      const clamped = Math.max(-160, Math.min(160, dy));
+      const factor = Math.exp(-clamped * 0.0016);
+      zoomBy(factor, [sx, sy], false);
     }, { passive: false });
 
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -525,7 +874,7 @@ window.CanvasController = (() => {
     new ResizeObserver(resize).observe(wrapper);
     resize();
 
-    return { draw, fitView, computeBboxArea, hexToRgba };
+    return { draw, fitView, zoomBy, setZoom, focusBbox, focusSelection, updateCursor, computeBboxArea, hexToRgba };
   }
 
   return { create, computeBboxArea, hexToRgba };

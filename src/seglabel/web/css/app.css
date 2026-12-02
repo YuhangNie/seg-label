@@ -624,6 +624,64 @@ input[type="range"] {
   z-index: 25;
 }
 
+/* 画布右下角悬浮视角缩放/聚焦条 */
+.viewport-hud {
+  position: absolute;
+  bottom: 14px;
+  right: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-sm);
+  z-index: 20;
+}
+
+.vh-btn {
+  border: none;
+  background: transparent;
+  color: var(--ink-secondary);
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.12s;
+  white-space: nowrap;
+}
+
+.vh-btn:hover {
+  background: var(--surface-subtle);
+  color: var(--ink);
+}
+
+.vh-zoom {
+  min-width: 48px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.vh-mode {
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+.vh-mode:hover {
+  background: #dbeafe;
+  color: var(--primary-hover);
+}
+
+.vh-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+  margin: 0 3px;
+}
+
 .batch-toast-head {
   display: flex;
   justify-content: space-between;

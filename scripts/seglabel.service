@@ -1,0 +1,19 @@
+[Unit]
+Description=SegLabel BiRefNet Instance Segmentation Web Studio
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/yhnie/auto_label
+Environment=PATH=/home/yhnie/miniconda3/envs/ultralyrics/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONPATH=/home/yhnie/auto_label/src
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/yhnie/miniconda3/envs/ultralyrics/bin/python -m seglabel --port 8765
+Restart=on-failure
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

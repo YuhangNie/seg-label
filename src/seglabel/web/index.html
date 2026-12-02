@@ -99,10 +99,11 @@
         <!-- 悬浮精简工具条 -->
         <div class="floating-toolbar">
           <div class="tb-group">
-            <button class="tb-btn active" data-tool="select" title="选择与框选多实例 (Q)">选择</button>
-            <button class="tb-btn" data-tool="quick" title="快筛归类：左键归为当前类并确认，右键删除 (W)">快筛</button>
+            <button class="tb-btn active" data-tool="select" title="选择与框选多实例；双击目标直接聚焦放大 (Q)">选择</button>
+            <button class="tb-btn" data-tool="pan" title="抓手平移视角；也可在任意工具下右键按住拖动 (G)">抓手</button>
+            <button class="tb-btn" data-tool="quick" title="快筛归类：左键归为当前类并确认，右键短按删除 (W)">快筛</button>
             <button class="tb-btn" data-tool="roi" title="框选局部区域高分辨率重跑 BiRefNet (R)">局部重跑</button>
-            <button class="tb-btn" data-tool="vertex" title="拖拽顶点、双击边加点、右键删点 (V)">顶点</button>
+            <button class="tb-btn" data-tool="vertex" title="拖拽顶点、双击边加点、右键短按删点 (V)">顶点</button>
             <button class="tb-btn" data-tool="brush" title="画笔补全掩码 ([ / ] 调半径, B)">画笔</button>
             <button class="tb-btn" data-tool="eraser" title="橡皮擦除掩码，擦断自动拆分 (E)">橡皮</button>
             <button class="tb-btn" data-tool="polygon" title="手绘多边形，双击或 Enter 闭合 (P)">手绘</button>
@@ -111,7 +112,6 @@
           <div class="tb-group">
             <button class="tb-btn" id="btnToggleProb" title="叠加 BiRefNet 概率热力图 (H)">热力图</button>
             <button class="tb-btn active" id="btnToggleCandidates" title="显示或隐藏灰色待筛选候选 (T)">候选</button>
-            <button class="tb-btn" id="btnFitView" title="适应窗口 (F)">适应</button>
             <button class="tb-btn" id="btnUndo" title="撤销 (Ctrl+Z)">撤销</button>
             <button class="tb-btn" id="btnRedo" title="重做 (Ctrl+Y)">重做</button>
           </div>
@@ -155,6 +155,18 @@
             </div>
             <div class="progress-bar"><div class="progress-fill" id="batchProgressFill"></div></div>
           </div>
+
+          <!-- 右下角悬浮视角缩放与聚焦控制条 -->
+          <div class="viewport-hud">
+            <button class="vh-btn" id="btnZoomOut" title="缩小 (-)">−</button>
+            <button class="vh-btn vh-zoom" id="btnZoomReset" title="点击重置为 100% 原始像素比例 (0)">100%</button>
+            <button class="vh-btn" id="btnZoomIn" title="放大 (+)">+</button>
+            <span class="vh-sep"></span>
+            <button class="vh-btn" id="btnFocusSel" title="平滑聚焦到选中目标，无选中时 4× 放大光标位置 (Z)">聚焦</button>
+            <button class="vh-btn" id="btnFitView" title="适应窗口 (F)">适应</button>
+            <span class="vh-sep"></span>
+            <button class="vh-btn vh-mode" id="btnNavMode" title="切换滚轮/触控板手势模式：自动适配 / 触控板双指平移 / 鼠标滚轮缩放">手势: 自动</button>
+          </div>
         </div>
 
         <!-- 极简底部状态栏 -->
@@ -164,7 +176,7 @@
           <span id="statusCursor">XY: -</span>
           <span id="statusZoom">100%</span>
           <span class="status-brush hidden" id="brushHud">笔刷半径: <b id="brushRadiusVal">10</b>px（[ / ] 调节）</span>
-          <span class="status-shortcuts">滚轮缩放 · 空格平移 · 1/2归类 · W快筛 · M合并 · C清候选 · Enter确认</span>
+          <span class="status-shortcuts">右键拖动/双指平移 · 捏合/滚轮缩放 · Z聚焦目标 · 双击目标/列表聚焦 · F适应</span>
         </footer>
       </main>
 
