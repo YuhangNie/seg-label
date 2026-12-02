@@ -25,8 +25,8 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     async def lifespan(app: FastAPI):
         logger.info("SegLabel %s 启动 | weights=%s | workspace=%s", __version__, cfg.weights_dir, cfg.workspace_dir)
         yield
-        logger.info("SegLabel 服务正在关闭，刷新工作区元数据...")
-        app.state.container.workspace.flush_project_meta()
+        logger.info("SegLabel 服务正在关闭，刷新全部用户工作区元数据...")
+        app.state.container.flush_all()
 
     app = FastAPI(
         title="SegLabel · BiRefNet 高精度实例分割服务",

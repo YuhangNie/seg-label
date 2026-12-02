@@ -77,6 +77,7 @@
 
   let canvasCtrl = null;
   let videoStudio = null;
+  let lastExportName = null;
 
   // ----------------------------- 基础工具 -----------------------------
   function toast(msg, type = "info") {
@@ -1011,12 +1012,65 @@
     bindEvents();
 
     try {
+      $("userLabel").textContent = `用户: ${api.getUserId()}`;
       const proj = await api.getProject();
       await applyProjectInfo(proj, Boolean(proj.ready));
       if (proj.videos) videoStudio.setVideos(proj.videos);
       pollBatchStatus();
     } catch (err) {
       toast(`服务连接失败: ${err.message}`, "error");
+    }
+  }
+
+  async function openUserModal() {
+    $("userIdInput").value = api.getUserId();
+    const list = $("existingUsersList");
+    list.innerHTML = `<div class="muted-xs">加载中...</div>`;
+    openModal("modalUser");
+    try {
+      const res = await api.listUsers();
+      list.innerHTML = "";
+      for (const u of res.users || []) {
+        const row = document.createElement("div");
+        row.className = "quick-row";
+        const isCurrent = u.user_id === api.getUserId();
+        row.innerHTML = `
+          <div>
+            <div style="font-weight:600;font-size:12.5px">${u.user_id}${isCurrent ? "（当前）" : ""}</div>
+            <div class="quick-row-path">${u.source_path || "尚未导入数据源"}</div>
+          </div>
+          <span class="tag${isCurrent ? " tag-ok" : ""}">${isCurrent ? "当前" : "切换"}</span>
+        `;
+        row.addEventListener("click", () => switchUserSession(u.user_id));
+        list.appendChild(row);
+      }
+      if (!list.children.length) list.innerHTML = `<div class="muted-xs">暂无其他用户空间</div>`;
+    } catch (_) {
+      list.innerHTML = "";
+    }
+  }
+
+  async function switchUserSession(rawUid) {
+    try {
+      const uid = api.setUserId(rawUid);
+      $("userLabel").textContent = `用户: ${uid}`;
+      closeModal("modalUser");
+      // 重置前端状态并加载目标用户独立工作区
+      state.currentImage = null;
+      state.imgEl = null;
+      state.instances = [];
+      state.selectedIds.clear();
+      state.undoStack = [];
+      state.redoStack = [];
+      clearRoiPreview();
+      const proj = await api.getProject();
+      await applyProjectInfo(proj, Boolean(proj.ready));
+      videoStudio.setVideos(proj.videos || []);
+      await videoStudio.refresh();
+      pollBatchStatus();
+      toast(`已切换至独立工作空间: ${uid}`, "success");
+    } catch (err) {
+      toast(`切换失败: ${err.message}`, "error");
     }
   }
 
@@ -1029,6 +1083,11 @@
       b.addEventListener("click", () => closeModal(b.dataset.close))
     );
 
+    $("btnOpenUser").addEventListener("click", openUserModal);
+    $("btnSwitchUser").addEventListener("click", () => switchUserSession($("userIdInput").value));
+    $("userIdInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") switchUserSession($("userIdInput").value);
+    });
     $("btnOpenImport").addEventListener("click", () => openImportModal("path"));
     $("btnEmptyImport").addEventListener("click", () => openImportModal("path"));
     $("btnEmptyUpload").addEventListener("click", () => openImportModal("upload"));
@@ -1236,30 +1295,41 @@
         toast("请先导入图片数据源", "error");
         return;
       }
+      lastExportName = null;
+      $("btnDownloadExportZip").classList.add("hidden");
       $("exportResult").classList.add("hidden");
       openModal("modalExport");
+    });
+    $("btnDownloadExportZip").addEventListener("click", () => {
+      if (!lastExportName) return;
+      window.location.href = api.exportYoloZipUrl(lastExportName);
     });
     $("btnRunExport").addEventListener("click", async () => {
       const btn = $("btnRunExport");
       btn.disabled = true;
       try {
+        const customDir = $("exportDir").value.trim() || null;
         const res = await api.exportYolo({
-          output_dir: $("exportDir").value.trim() || null,
+          output_dir: customDir,
           val_ratio: parseFloat($("exportValRatio").value),
           seed: parseInt($("exportSeed").value, 10) || 42,
           copy_images: $("exportCopyImages").checked,
           include_unconfirmed_with_accepted: $("exportIncludePartial").checked,
         });
         const lines = [
-          `导出成功！`,
+          `导出成功！（仅导出已确认/空图，未确认已跳过 ${res.skipped_images ?? 0} 张）`,
           `输出目录: ${res.output_dir}`,
           `配置文件: ${res.data_yaml}`,
-          `图片数: ${res.total_images} (train ${res.train_images} / val ${res.val_images} / 空图 ${res.empty_images})`,
-          `总实例: ${res.total_instances}`,
+          `导出图片: ${res.total_images} (train ${res.train_images} / val ${res.val_images} / 空图 ${res.empty_images})`,
+          `总实例数: ${res.total_instances}`,
           ...Object.entries(res.class_counts).map(([k, v]) => `  - ${k}: ${v}`),
         ];
         $("exportResult").textContent = lines.join("\n");
         $("exportResult").classList.remove("hidden");
+        if (!customDir && res.export_name) {
+          lastExportName = res.export_name;
+          $("btnDownloadExportZip").classList.remove("hidden");
+        }
         toast("YOLO-seg 数据集导出成功", "success");
       } catch (err) {
         toast(`导出失败: ${err.message}`, "error");

@@ -10,6 +10,7 @@ import re
 import shutil
 import threading
 import time
+import zipfile
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -662,12 +663,33 @@ class WorkspaceService:
         (out_dir / "data.yaml").write_text("\n".join(yaml_lines) + "\n", encoding="utf-8")
 
         return {
+            "export_name": out_dir.name,
             "output_dir": str(out_dir),
             "data_yaml": str(out_dir / "data.yaml"),
             "total_images": n_train + n_val,
+            "skipped_images": len(rels) - (n_train + n_val),
             "train_images": n_train,
             "val_images": n_val,
             "empty_images": empty_count,
             "total_instances": total_instances,
             "class_counts": {c["name"]: class_counts.get(int(c["id"]), 0) for c in sorted_classes},
         }
+
+    def build_export_zip(self, export_name: str) -> Tuple[Path, str]:
+        """将当前用户 exports 下的指定 YOLO 导出目录打包为可移植 ZIP（自动解引用软链接图片）。"""
+        safe_name = Path(export_name).name
+        target_dir = (self.exports_root / safe_name).resolve()
+        if not str(target_dir).startswith(str(self.exports_root)) or not target_dir.is_dir():
+            raise FileNotFoundError(f"导出目录不存在: {export_name}")
+
+        zip_path = self.exports_root / f"{safe_name}.zip"
+        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
+            for cur, _, files in os.walk(target_dir):
+                for fname in sorted(files):
+                    fpath = Path(cur) / fname
+                    rel = fpath.relative_to(target_dir).as_posix()
+                    # 使用 resolve() 自动将软链接原图写入压缩包，便于下载到任意机器直接训练
+                    real_file = fpath.resolve()
+                    if real_file.is_file():
+                        zf.write(real_file, arcname=rel)
+        return zip_path, f"{safe_name}.zip"

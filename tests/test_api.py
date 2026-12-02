@@ -152,6 +152,72 @@ class TestSegLabelAPI(unittest.TestCase):
         self.assertEqual(r_ext.status_code, 200, r_ext.text)
         self.assertTrue(r_ext.json()["project"]["ready"])
 
+    def test_05_multi_user_isolation_and_zip_download(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import io, zipfile
+
+        h_alice = {"X-User-Id": "alice"}
+        h_bob = {"X-User-Id": "bob"}
+        img_dir = str(PROJECT_ROOT / "data" / "images")
+
+        # 1. alice 与 bob 同时导入同一目录，各自独立互不干扰
+        self.assertEqual(self.client.post("/api/v1/sources/import-path", json={"path": img_dir}, headers=h_alice).status_code, 200)
+        self.assertEqual(self.client.post("/api/v1/sources/import-path", json={"path": img_dir}, headers=h_bob).status_code, 200)
+
+        # 2. alice 修改类别与标注，验证 bob 完全不受影响
+        self.client.put("/api/v1/project/classes", json={
+            "classes": [{"id": 0, "name": "alice_cls0", "color": "#10b981"}, {"id": 1, "name": "alice_cls1", "color": "#2563eb"}]
+        }, headers=h_alice)
+
+        # 3. 并发 GPU 推理（alice FP32 + bob FP16 同时请求共享 BiRefNet 引擎）
+        def _seg(hdr, half):
+            return self.client.post("/api/v1/segment/single", json={
+                "image": "output_000000.jpg", "half": half, "color_filter": "blue"
+            }, headers=hdr)
+
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            fa = ex.submit(_seg, h_alice, False)
+            fb = ex.submit(_seg, h_bob, True)
+            ra, rb = fa.result(), fb.result()
+
+        self.assertEqual(ra.status_code, 200, ra.text)
+        self.assertEqual(rb.status_code, 200, rb.text)
+
+        # 4. alice 确认第 1 张图，bob 保持未确认
+        a_inst = dict(ra.json()["annotation"]["instances"][0], class_id=0, status="accepted")
+        self.assertEqual(
+            self.client.put("/api/v1/annotations", json={"image": "output_000000.jpg", "status": "done", "instances": [a_inst]}, headers=h_alice).status_code,
+            200,
+        )
+
+        p_alice = self.client.get("/api/v1/project", headers=h_alice).json()
+        p_bob = self.client.get("/api/v1/project", headers=h_bob).json()
+        self.assertEqual(p_alice["user_id"], "alice")
+        self.assertEqual(p_bob["user_id"], "bob")
+        self.assertEqual(p_alice["classes"][0]["name"], "alice_cls0")
+        self.assertEqual(p_bob["classes"][0]["name"], "class_0")
+        self.assertEqual(p_alice["stats"]["done"], 1)
+        self.assertEqual(p_bob["stats"]["done"], 0)
+
+        # 5. alice 导出仅导出已确认的 1 张（其余 5249 张跳过）并可下载 ZIP
+        r_exp = self.client.post("/api/v1/export/yolo", json={"val_ratio": 0.0}, headers=h_alice)
+        self.assertEqual(r_exp.status_code, 200, r_exp.text)
+        rep = r_exp.json()
+        self.assertEqual(rep["total_images"], 1)
+        self.assertGreater(rep["skipped_images"], 5000)
+
+        r_zip = self.client.get(f"/api/v1/export/yolo/download?name={rep['export_name']}&user_id=alice")
+        self.assertEqual(r_zip.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(r_zip.content)) as zf:
+            names = zf.namelist()
+            self.assertIn("data.yaml", names)
+            self.assertIn("classes.txt", names)
+            self.assertTrue(any(n.endswith("output_000000.txt") for n in names))
+
+        # bob 不能访问 alice 的导出包
+        r_bob_zip = self.client.get(f"/api/v1/export/yolo/download?name={rep['export_name']}&user_id=bob")
+        self.assertEqual(r_bob_zip.status_code, 404)
+
 
 if __name__ == "__main__":
     unittest.main()

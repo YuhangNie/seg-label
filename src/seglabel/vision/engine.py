@@ -41,63 +41,66 @@ class BiRefNetEngine:
 
     def ensure_loaded(self, half: Optional[bool] = None) -> None:
         with self._lock:
-            target_half = self.half if half is None else bool(half)
-            if self._model is not None and target_half == self.half:
-                return
+            self._ensure_loaded_locked(half=half)
 
-            if self._model is not None and target_half != self.half:
-                self.half = target_half
-                if self._device.type == "cuda":
-                    self._model = self._model.half() if self.half else self._model.float()
-                    torch.backends.cuda.matmul.allow_tf32 = False
-                    torch.backends.cudnn.allow_tf32 = False
-                return
+    def _ensure_loaded_locked(self, half: Optional[bool] = None) -> None:
+        target_half = self.half if half is None else bool(half)
+        if self._model is not None and target_half == self.half:
+            return
 
-            if not (self.weights_dir / "model.safetensors").is_file():
-                raise FileNotFoundError(f"BiRefNet 权重不存在: {self.weights_dir}")
-
-            name = self.requested_device.lower()
-            if name == "auto":
-                name = "cuda:0" if torch.cuda.is_available() else "cpu"
-            device = torch.device(name)
-            if target_half and device.type != "cuda":
-                target_half = False
-
-            if device.type == "cuda" and not target_half:
+        if self._model is not None and target_half != self.half:
+            self.half = target_half
+            if self._device.type == "cuda":
+                self._model = self._model.half() if self.half else self._model.float()
                 torch.backends.cuda.matmul.allow_tf32 = False
                 torch.backends.cudnn.allow_tf32 = False
+            return
 
-            from torchvision import transforms
-            from transformers import AutoModelForImageSegmentation
+        if not (self.weights_dir / "model.safetensors").is_file():
+            raise FileNotFoundError(f"BiRefNet 权重不存在: {self.weights_dir}")
 
-            logger.info("加载 BiRefNet 权重: %s (device=%s, half=%s)", self.weights_dir, device, target_half)
-            model = (
-                AutoModelForImageSegmentation.from_pretrained(
-                    str(self.weights_dir), trust_remote_code=True, local_files_only=True
-                )
-                .to(device)
-                .eval()
+        name = self.requested_device.lower()
+        if name == "auto":
+            name = "cuda:0" if torch.cuda.is_available() else "cpu"
+        device = torch.device(name)
+        if target_half and device.type != "cuda":
+            target_half = False
+
+        if device.type == "cuda" and not target_half:
+            torch.backends.cuda.matmul.allow_tf32 = False
+            torch.backends.cudnn.allow_tf32 = False
+
+        from torchvision import transforms
+        from transformers import AutoModelForImageSegmentation
+
+        logger.info("加载 BiRefNet 权重: %s (device=%s, half=%s)", self.weights_dir, device, target_half)
+        model = (
+            AutoModelForImageSegmentation.from_pretrained(
+                str(self.weights_dir), trust_remote_code=True, local_files_only=True
             )
-            model = model.half() if target_half else model.float()
+            .to(device)
+            .eval()
+        )
+        model = model.half() if target_half else model.float()
 
-            self._transform = transforms.Compose(
-                [
-                    transforms.Resize((1024, 1024)),
-                    transforms.ToTensor(),
-                    transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
-                ]
-            )
-            self._model = model
-            self._device = device
-            self.half = target_half
-            logger.info("BiRefNet 加载完成")
+        self._transform = transforms.Compose(
+            [
+                transforms.Resize((1024, 1024)),
+                transforms.ToTensor(),
+                transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
+            ]
+        )
+        self._model = model
+        self._device = device
+        self.half = target_half
+        logger.info("BiRefNet 加载完成")
 
     def predict_probs_u8(self, bgr_frames: Sequence[np.ndarray], half: Optional[bool] = None) -> List[np.ndarray]:
-        """对一批 BGR 图像推理，返回与原图同尺寸的 uint8 (0..255) 概率图列表。"""
+        """对一批 BGR 图像推理，返回与原图同尺寸的 uint8 (0..255) 概率图列表（多线程/多用户安全）。"""
         if not bgr_frames:
             return []
-        self.ensure_loaded(half=half)
         with self._lock:
+            self._ensure_loaded_locked(half=half)
             tensors = [
                 self._transform(Image.fromarray(cv2.cvtColor(f, cv2.COLOR_BGR2RGB)))
                 for f in bgr_frames

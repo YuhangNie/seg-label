@@ -142,3 +142,18 @@ def export_yolo(req: ExportYoloRequest, c: ServiceContainer = Depends(get_contai
         )
     except Exception as exc:
         raise HTTPException(400, str(exc))
+
+
+@router.get("/export/yolo/download")
+def download_yolo_zip(name: str = Query(...), c: ServiceContainer = Depends(get_container)):
+    """将当前用户的 YOLO-seg 导出目录打包为 ZIP 供浏览器直接下载。"""
+    try:
+        zip_path, filename = c.workspace.build_export_zip(name)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc))
+    quoted = quote(filename)
+    return FileResponse(
+        str(zip_path),
+        media_type="application/zip",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quoted}"},
+    )

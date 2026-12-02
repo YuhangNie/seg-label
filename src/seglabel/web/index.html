@@ -22,6 +22,9 @@
     </div>
 
     <div class="header-right">
+      <button class="source-pill" id="btnOpenUser" title="当前独立用户空间（多人同时使用时严格隔离互不干扰，点击可命名或切换）">
+        <span id="userLabel">user</span>
+      </button>
       <button class="source-pill" id="btnOpenImport" title="导入本地图片目录、单图、视频或上传文件">
         <span class="source-dot" id="sourceDot"></span>
         <span id="sourceLabel">导入数据源</span>
@@ -525,21 +528,51 @@
         <button class="icon-btn" data-close="modalExport">×</button>
       </div>
       <div class="modal-body">
+        <p class="help-text">
+          <b>默认仅导出已确认图片</b>（按过 <code>Enter</code> 确认的图与 <code>N</code> 标记的负样本空图），且只包含已归类确认的实例，不会导出未筛选图片与灰色候选。
+        </p>
         <div class="form-field">
-          <label>导出目录（留空则默认写入 workspace/exports/）</label>
-          <input type="text" id="exportDir" placeholder="留空使用默认路径" />
+          <label>导出目录（留空则默认写入当前用户独立导出目录）</label>
+          <input type="text" id="exportDir" placeholder="留空使用默认路径（支持下方一键下载 ZIP）" />
         </div>
         <div class="grid-2">
           <div class="form-field"><label>验证集比例 (val_ratio)</label><input type="number" id="exportValRatio" value="0.2" min="0" max="0.5" step="0.05" /></div>
           <div class="form-field"><label>随机种子</label><input type="number" id="exportSeed" value="42" /></div>
         </div>
         <label class="switch-row"><input type="checkbox" id="exportCopyImages" /><span>复制原图文件（不勾选则使用软链接）</span></label>
-        <label class="switch-row"><input type="checkbox" id="exportIncludePartial" /><span>包含未点“确认”但已有已接受实例的图片</span></label>
+        <label class="switch-row"><input type="checkbox" id="exportIncludePartial" /><span>包含尚未点“确认”但已有已归类实例的图片</span></label>
         <pre class="export-log hidden" id="exportResult"></pre>
       </div>
       <div class="modal-foot">
         <button class="btn btn-outline" data-close="modalExport">关闭</button>
+        <button class="btn btn-primary hidden" id="btnDownloadExportZip">下载 ZIP 压缩包</button>
         <button class="btn btn-success" id="btnRunExport">执行导出</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 弹窗 5：多用户空间切换 ==================== -->
+  <div class="modal-backdrop hidden" id="modalUser">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>用户独立工作空间</h3>
+        <button class="icon-btn" data-close="modalUser">×</button>
+      </div>
+      <div class="modal-body">
+        <p class="help-text">
+          每个用户标识对应服务器上独立的工作空间（数据导入、缓存、标注、批量任务、视频推理与导出全部严格隔离，共享单份 GPU 模型，多人并发互不干扰）。
+        </p>
+        <div class="input-group">
+          <input type="text" id="userIdInput" placeholder="输入自定义用户名，例如 alice / zhangsan" />
+          <button class="btn btn-primary" id="btnSwitchUser">切换</button>
+        </div>
+        <div class="quick-section">
+          <div class="quick-title">已有用户空间</div>
+          <div class="quick-list" id="existingUsersList"></div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-outline" data-close="modalUser">关闭</button>
       </div>
     </div>
   </div>
