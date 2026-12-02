@@ -154,6 +154,8 @@ ssh -L 8765:127.0.0.1:8765 <用户名>@<服务器IP>
 
 > **快捷路径**：弹窗下方会自动列出 `data/images`、`data/videos` 以及最近打开过的历史路径，点击即可一键导入。
 
+![导入数据源弹窗](assets/01_welcome_import.png)
+
 ---
 
 ## 5. 图片标注三步高效工作流
@@ -189,6 +191,11 @@ ssh -L 8765:127.0.0.1:8765 <用户名>@<服务器IP>
 - **手绘多边形 (`P`)**：逐点绘制，双击或按 `Enter` 闭合，`Backspace` 撤回上一个点。
 - **下载可视化效果图**：点击工具条 **「下载效果图」** 导出当前图片的高清抗锯齿叠加 PNG。
 
+### 完整标注界面示例
+下图展示了导入 5,250 张图片后，对 `output_000000.jpg` 开启「仅蓝色系」预筛 + `FWHM = 0.45` 定边并完成 `target_ring`（类别 0，绿）与 `rune_part`（类别 1，蓝）归类后的实际效果：
+
+![图片标注工作台示例](assets/02_image_studio.png)
+
 ---
 
 ## 6. 去泛光物理半峰定边（Optical FWHM）调参指南
@@ -204,6 +211,11 @@ SegLabel 在 [mask_ops.py](file:///home/yhnie/auto_label/src/seglabel/vision/mas
 - 暗场强泛光发光体：`定边算法 = FWHM`，`FWHM = 0.45 ~ 0.55`，`ε = 0.20 ~ 0.25`
 - 轻度泛光/弱光目标：`FWHM = 0.35 ~ 0.45`
 - 普通自然光非发光目标：可切换为 `传统梯度吸附 (Sobel)` 或 `关闭`
+
+### 去泛光定边前后放大对比示例
+可以看到在小尺寸发光体（23×22 px `R`）和环形靶心（92×92 px）上，Optical FWHM 相比传统 Sobel + `ε=1.0` 彻底去除了外围蓝色光晕，并将轮廓点密度提升至亚像素级贴边：
+
+![Optical FWHM 放大对比](assets/05_fwhm_comparison.png)
 
 ---
 
@@ -221,6 +233,11 @@ SegLabel 在 [mask_ops.py](file:///home/yhnie/auto_label/src/seglabel/vision/mas
    - **下载可视化视频 (MP4)**：导出带抗锯齿轮廓、半透明填充与帧号 HUD 的完整可视化视频；
    - **下载当前帧 (PNG)**：导出当前预览帧图像；
    - **抽当前帧去精标**：直接将该帧原图发送到「图片标注」工作区进行精标。
+
+### 视频连续推理界面示例
+下图为导入 `output.avi` 并执行 `FWHM = 0.45` 连续推理后的预览画面（含帧号、实例数 HUD 与底部逐帧拖拽播放条）：
+
+![视频连续推理工作台](assets/04_video_studio.png)
 
 ---
 
@@ -243,6 +260,49 @@ yolo_<dataset>/
 ```
 
 > 导出**默认不是导出全部图片**，而是**仅导出状态为「已确认 (`done`)」和「空图 (`empty`)」的图片**（以及图片内状态为「已确认 (`accepted`)」的实例），未确认的图片与未筛选的灰色候选均自动跳过。如需远程下载，导出完成后可直接点击弹窗中的 **「下载 ZIP 压缩包」**。
+
+![YOLO-seg 导出与 ZIP 下载弹窗](assets/03_export_yolo.png)
+
+### 导出文件内容示例
+
+**`data.yaml`**
+```yaml
+path: /home/yhnie/auto_label/workspace/users/demo/exports/yolo_images_dba7447d9e
+train: images/train
+val: images/val
+names:
+  0: target_ring
+  1: rune_part
+```
+
+**`classes.txt`**
+```text
+target_ring
+rune_part
+```
+
+**`labels/train/output_000000.txt`**（单行闭合外轮廓，归一化 `[0, 1]`）
+```text
+0 0.237153 0.179861 0.241319 0.180093 0.245486 0.181944 ...
+1 0.386111 0.270370 0.388194 0.268519 0.391667 0.268981 ...
+```
+
+### API 脚本调用示例（支持 `X-User-Id` 多用户隔离）
+
+```bash
+# 1. 导入视频目录并启动前 100 帧连续推理
+curl -X POST http://127.0.0.1:8765/api/v1/sources/import-path \
+  -H "Content-Type: application/json" -H "X-User-Id: bob" \
+  -d '{"path": "/home/yhnie/auto_label/data/videos"}'
+
+# 2. 查看当前用户工作区状态与统计
+curl -H "X-User-Id: bob" http://127.0.0.1:8765/api/v1/project
+
+# 3. 导出 YOLO-seg 并下载 ZIP 压缩包
+curl -X POST http://127.0.0.1:8765/api/v1/export/yolo \
+  -H "Content-Type: application/json" -H "X-User-Id: alice" \
+  -d '{"val_ratio": 0.2, "seed": 42}'
+```
 
 ### 多人同时使用与工作空间隔离
 - 每次在新浏览器打开页面时，前端会自动分配独立的随机用户标识（如 `user_a3f8c1`），所有请求均通过 `X-User-Id` / `user_id` 隔离到独立的服务器目录 `workspace/users/<user_id>/`。
