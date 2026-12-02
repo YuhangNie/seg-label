@@ -848,8 +848,10 @@
   function renderClassGrid() {
     const grid = $("classGrid");
     const roiSel = $("roiClassSelect");
+    const batchSel = $("batchAutoClass");
     grid.innerHTML = "";
     roiSel.innerHTML = "";
+    if (batchSel) batchSel.innerHTML = "";
     state.classes.forEach((cls, idx) => {
       const btn = document.createElement("button");
       btn.className = `class-tab${Number(cls.id) === Number(state.activeClassId) ? " active" : ""}`;
@@ -867,8 +869,16 @@
       opt.value = String(cls.id);
       opt.textContent = cls.name;
       roiSel.appendChild(opt);
+
+      if (batchSel) {
+        const opt2 = document.createElement("option");
+        opt2.value = String(cls.id);
+        opt2.textContent = `自动归为: ${cls.name}`;
+        batchSel.appendChild(opt2);
+      }
     });
     roiSel.value = String(state.activeClassId);
+    if (batchSel) batchSel.value = String(state.activeClassId);
   }
 
   function setTool(toolName) {
@@ -1251,7 +1261,7 @@
     $("btnMarkEmpty").addEventListener("click", markEmptyAndNext);
 
     // 批量弹窗
-    $("btnOpenBatch").addEventListener("click", () => {
+    const openBatchModalWithPreset = (presetAllAuto = false) => {
       const p = getCurrentSliderParams();
       $("batchThreshold").value = p.threshold;
       $("batchMinArea").value = p.min_area;
@@ -1259,7 +1269,18 @@
       $("batchRefineMode").value = p.refine_mode;
       $("batchFwhmRatio").value = p.fwhm_ratio;
       $("batchColorFilter").value = p.color_filter;
+      $("batchMode").value = presetAllAuto ? "all" : "unsegmented";
+      $("batchRangeRow").classList.add("hidden");
+      $("batchAutoAccept").checked = presetAllAuto;
+      $("batchAutoClass").value = String(state.activeClassId);
+      $("batchAutoClass").disabled = !presetAllAuto;
+      $("batchSkipConfirmed").checked = true;
       openModal("modalBatch");
+    };
+    $("btnOpenBatch").addEventListener("click", () => openBatchModalWithPreset(false));
+    $("btnQuickBatchAll").addEventListener("click", () => openBatchModalWithPreset(true));
+    $("batchAutoAccept").addEventListener("change", (e) => {
+      $("batchAutoClass").disabled = !e.target.checked;
     });
     $("batchMode").addEventListener("change", (e) => {
       $("batchRangeRow").classList.toggle("hidden", e.target.value !== "range");
@@ -1282,6 +1303,9 @@
           fwhm_ratio: parseFloat($("batchFwhmRatio").value) || 0.45,
           subpixel_scale: state.settings.subpixel_scale ?? 4,
           color_filter: $("batchColorFilter").value,
+          auto_accept: $("batchAutoAccept").checked,
+          auto_class_id: parseInt($("batchAutoClass").value, 10) || 0,
+          skip_confirmed: $("batchSkipConfirmed").checked,
         });
         closeModal("modalBatch");
         if (res.message) toast(res.message);

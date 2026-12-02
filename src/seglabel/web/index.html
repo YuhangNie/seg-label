@@ -176,7 +176,7 @@
           <span id="statusCursor">XY: -</span>
           <span id="statusZoom">100%</span>
           <span class="status-brush hidden" id="brushHud">笔刷半径: <b id="brushRadiusVal">10</b>px（[ / ] 调节）</span>
-          <span class="status-shortcuts">右键拖动/双指平移 · 捏合/滚轮缩放 · Z聚焦目标 · 双击目标/列表聚焦 · F适应</span>
+          <span class="status-shortcuts">右键拖动/双指平移 · 捏合/滚轮缩放 · 1-8归类 · Z聚焦 · F适应</span>
         </footer>
       </main>
 
@@ -185,7 +185,7 @@
         <!-- 1. 类别切换 -->
         <section class="panel-section">
           <div class="sec-head">
-            <span>类别（快捷键 1 / 2）</span>
+            <span>类别（快捷键 1–8）</span>
             <button class="link-btn" id="btnOpenClasses">配置</button>
           </div>
           <div class="class-tabs" id="classGrid"></div>
@@ -202,6 +202,9 @@
             <button class="btn btn-primary btn-sm flex-1" id="btnSegmentSingle">分割当前图 (I)</button>
             <button class="btn btn-outline btn-sm" id="btnOpenBatch">批量处理</button>
           </div>
+          <button class="btn btn-outline btn-sm" id="btnQuickBatchAll" title="按当前去泛光参数对全部未确认图片一键自动分割并归类确认">
+            一键批量标注全部图片
+          </button>
 
           <div class="control-block" id="fwhmSliderGroup">
             <div class="control-label">
@@ -505,6 +508,11 @@
           <div class="form-field"><label>最小面积 (px²)</label><input type="number" id="batchMinArea" value="60" min="1" /></div>
           <div class="form-field"><label>简化精度 ε (px)</label><input type="number" id="batchSimplifyEps" value="0.25" min="0.0" max="2.0" step="0.05" /></div>
         </div>
+        <div class="grid-2" style="align-items:center">
+          <label class="switch-row"><input type="checkbox" id="batchAutoAccept" /><span>一键自动归类并确认</span></label>
+          <select id="batchAutoClass" class="input-sm"></select>
+        </div>
+        <label class="switch-row"><input type="checkbox" id="batchSkipConfirmed" checked /><span>跳过已人工确认（done / 空图）的图片</span></label>
         <label class="switch-row"><input type="checkbox" id="batchOverwriteProb" /><span>强制覆盖已有概率图缓存</span></label>
       </div>
       <div class="modal-foot">

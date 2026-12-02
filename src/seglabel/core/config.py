@@ -15,6 +15,12 @@ VIDEO_SUFFIXES = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v"}
 DEFAULT_CLASSES: List[Dict[str, object]] = [
     {"id": 0, "name": "class_0", "color": "#10b981"},  # Emerald
     {"id": 1, "name": "class_1", "color": "#2563eb"},  # Royal Blue
+    {"id": 2, "name": "class_2", "color": "#f59e0b"},  # Amber
+    {"id": 3, "name": "class_3", "color": "#e11d48"},  # Rose
+    {"id": 4, "name": "class_4", "color": "#8b5cf6"},  # Violet
+    {"id": 5, "name": "class_5", "color": "#06b6d4"},  # Cyan
+    {"id": 6, "name": "class_6", "color": "#ea580c"},  # Orange
+    {"id": 7, "name": "class_7", "color": "#65a30d"},  # Lime
 ]
 
 

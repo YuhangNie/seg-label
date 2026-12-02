@@ -64,6 +64,13 @@ class BatchSegmentService:
             else:
                 targets = [r for r in all_imgs if not self.workspace.has_prob(r)]
 
+            if req.skip_confirmed:
+                targets = [
+                    r
+                    for r in targets
+                    if (self.workspace.image_status.get(r, {}).get("status") not in ("done", "empty"))
+                ]
+
             if not targets:
                 return {
                     "running": False,
@@ -145,7 +152,7 @@ class BatchSegmentService:
                     h, w = bgr.shape[:2]
                     existing = self.workspace.load_annotation(rel)
                     kept = [x for x in (existing.get("instances") or []) if x.get("status") == "accepted"]
-                    candidates = prob_to_instances(
+                    extracted = prob_to_instances(
                         prob_u8=prob_u8,
                         bgr=bgr,
                         threshold=req.threshold,
@@ -161,13 +168,21 @@ class BatchSegmentService:
                         edge_min_gradient=float(self.workspace.algo_settings.get("edge_min_gradient", 0.20)),
                         color_filter=req.color_filter,
                         source="auto",
+                        class_id=req.auto_class_id if req.auto_accept else None,
+                        status="accepted" if req.auto_accept else "candidate",
                     )
-                    next_status = existing.get("status", "unsegmented")
-                    if next_status == "unsegmented":
-                        next_status = "segmented"
+                    if req.auto_accept:
+                        # 若原本无已接受实例则直接采用自动标注结果，并自动标记 done / empty
+                        final_instances = kept if kept else extracted
+                        next_status = "done" if final_instances else "empty"
+                    else:
+                        final_instances = kept + extracted
+                        next_status = existing.get("status", "unsegmented")
+                        if next_status == "unsegmented":
+                            next_status = "segmented"
                     self.workspace.save_annotation(
                         rel=rel,
-                        instances=kept + candidates,
+                        instances=final_instances,
                         status=next_status,
                         params=dict(self.workspace.algo_settings),
                         width=w,

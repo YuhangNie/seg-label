@@ -57,6 +57,10 @@ class BatchStartRequest(BaseModel):
     fwhm_ratio: float = Field(0.45, ge=0.10, le=0.90)
     subpixel_scale: int = Field(4, ge=1, le=8)
     color_filter: str = "all"
+    # 一键自动标注选项：直接将分割结果归类为 auto_class_id 并标记已确认（无目标标为空图）
+    auto_accept: bool = False
+    auto_class_id: int = 0
+    skip_confirmed: bool = True
 
 
 class MergeRequest(BaseModel):

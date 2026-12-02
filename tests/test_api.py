@@ -196,6 +196,7 @@ class TestSegLabelAPI(unittest.TestCase):
         self.assertEqual(p_bob["user_id"], "bob")
         self.assertEqual(p_alice["classes"][0]["name"], "alice_cls0")
         self.assertEqual(p_bob["classes"][0]["name"], "class_0")
+        self.assertEqual(len(p_bob["classes"]), 8)
         self.assertEqual(p_alice["stats"]["done"], 1)
         self.assertEqual(p_bob["stats"]["done"], 0)
 
@@ -217,6 +218,61 @@ class TestSegLabelAPI(unittest.TestCase):
         # bob 不能访问 alice 的导出包
         r_bob_zip = self.client.get(f"/api/v1/export/yolo/download?name={rep['export_name']}&user_id=bob")
         self.assertEqual(r_bob_zip.status_code, 404)
+
+    def test_06_batch_auto_label_and_restart_persistence(self):
+        hdr = {"X-User-Id": "auto_user"}
+        img_dir = str(PROJECT_ROOT / "data" / "images")
+        self.assertEqual(
+            self.client.post("/api/v1/sources/import-path", json={"path": img_dir}, headers=hdr).status_code, 200
+        )
+
+        # 手动确认第 0 张为空图，测试 skip_confirmed=True 不会覆盖人工结果
+        self.assertEqual(
+            self.client.put("/api/v1/annotations", json={"image": "output_000000.jpg", "status": "empty", "instances": []}, headers=hdr).status_code,
+            200,
+        )
+
+        # 批量一键自动标注索引 0..3（自动归为 class_id=1，跳过已确认的第 0 张）
+        r = self.client.post("/api/v1/segment/batch/start", json={
+            "mode": "range",
+            "start_idx": 0,
+            "end_idx": 3,
+            "batch_size": 2,
+            "color_filter": "blue",
+            "auto_accept": True,
+            "auto_class_id": 1,
+            "skip_confirmed": True,
+        }, headers=hdr)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["total"], 2)  # 第 0 张被跳过，仅处理第 1、2 张
+
+        for _ in range(60):
+            st = self.client.get("/api/v1/segment/batch/status", headers=hdr).json()["batch"]
+            if not st["running"]:
+                break
+            time.sleep(0.25)
+        self.assertIsNone(st["error"])
+        self.assertEqual(st["processed"], 2)
+
+        # 验证第 0 张保持 empty，第 1 张自动标为 done 且所有实例 class_id=1, status=accepted
+        ann0 = self.client.get("/api/v1/annotations?name=output_000000.jpg", headers=hdr).json()
+        ann1 = self.client.get("/api/v1/annotations?name=output_000001.jpg", headers=hdr).json()
+        self.assertEqual(ann0["status"], "empty")
+        self.assertEqual(ann1["status"], "done")
+        self.assertGreater(len(ann1["instances"]), 0)
+        self.assertTrue(all(x["status"] == "accepted" and x["class_id"] == 1 for x in ann1["instances"]))
+
+        # 模拟服务重启：用同一个 workspace_dir 重新 create_app，验证自动恢复目录与全部标注
+        restarted_app = create_app(Settings(
+            weights_dir=PROJECT_ROOT / "models" / "birefnet",
+            workspace_dir=self._tmp,
+            data_dir=PROJECT_ROOT / "data",
+        ))
+        c2 = TestClient(restarted_app)
+        p2 = c2.get("/api/v1/project", headers=hdr).json()
+        self.assertTrue(p2["ready"])
+        self.assertEqual(p2["stats"]["done"], 2)
+        self.assertEqual(p2["stats"]["empty"], 1)
 
 
 if __name__ == "__main__":

@@ -779,20 +779,30 @@ input[type="range"] {
 .class-tabs {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 7px;
+  gap: 5px;
+  max-height: 148px;
+  overflow-y: auto;
 }
 
 .class-tab {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 7px 10px;
+  gap: 6px;
+  padding: 5px 8px;
   border-radius: var(--radius-sm);
   border: 1.5px solid var(--border);
   background: var(--surface);
   cursor: pointer;
+  font-size: 12px;
   font-weight: 500;
   transition: all 0.12s;
+  min-width: 0;
+}
+
+.class-tab span:nth-child(2) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .class-tab:hover { border-color: var(--border-strong); }

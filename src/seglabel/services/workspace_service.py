@@ -105,19 +105,52 @@ class WorkspaceService:
         self.image_list: List[str] = []
         self.image_status: Dict[str, Dict[str, Any]] = {}
         self.recent_sources: List[Dict[str, str]] = []
+        self._last_active: Optional[Dict[str, str]] = None
 
         self._load_global_state()
+        self._auto_restore_last_source()
 
     def _load_global_state(self) -> None:
         if self.state_file.is_file():
             try:
                 data = json.loads(self.state_file.read_text(encoding="utf-8"))
                 self.recent_sources = data.get("recent_sources") or []
+                self._last_active = data.get("last_active")
             except Exception:
                 self.recent_sources = []
+                self._last_active = None
+
+    def _auto_restore_last_source(self) -> None:
+        """服务重启或重新打开时自动恢复该用户上次激活的数据源，确保标注无缝衔接。"""
+        if not isinstance(self._last_active, dict):
+            return
+        stype = self._last_active.get("type")
+        raw_path = self._last_active.get("path")
+        if not raw_path:
+            return
+        p = Path(raw_path)
+        try:
+            if stype == "single_image" and p.is_file():
+                self.activate_single_image(p)
+            elif stype in ("image_dir", "uploads") and p.is_dir():
+                self.activate_image_directory(p, source_type=stype)
+        except Exception:
+            pass
 
     def _save_global_state(self) -> None:
-        _atomic_write_json(self.state_file, {"recent_sources": self.recent_sources[:12], "updated_at": time.time()})
+        last_active = (
+            {"type": self.source_type, "path": str(self.source_path)}
+            if (self.source_type and self.source_path)
+            else self._last_active
+        )
+        _atomic_write_json(
+            self.state_file,
+            {
+                "recent_sources": self.recent_sources[:12],
+                "last_active": last_active,
+                "updated_at": time.time(),
+            },
+        )
 
     def _record_recent(self, source_type: str, path: Path) -> None:
         p_str = str(path.resolve())
@@ -170,6 +203,8 @@ class WorkspaceService:
             self._scan_directory_images()
             if source_type != "uploads":
                 self._record_recent("image_dir", target)
+            else:
+                self._save_global_state()
             return self.get_project_info()
 
     def activate_single_image(self, file_path: Path) -> Dict[str, Any]:
