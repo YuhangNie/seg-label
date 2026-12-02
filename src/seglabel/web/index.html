@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SegLabel · BiRefNet 高精度实例分割工作台</title>
+  <link rel="stylesheet" href="/static/css/app.css" />
+</head>
+<body>
+  <!-- 顶部导航栏：极简亮色单行布局 -->
+  <header class="app-header">
+    <div class="header-left">
+      <div class="brand">
+        <span class="brand-mark"></span>
+        <span class="brand-name">SegLabel</span>
+        <span class="pill-muted" id="devicePill">GPU</span>
+      </div>
+      <div class="mode-switch" id="modeSwitch">
+        <button class="mode-tab active" data-view="images">图片标注</button>
+        <button class="mode-tab" data-view="videos">视频推理</button>
+      </div>
+    </div>
+
+    <div class="header-right">
+      <button class="source-pill" id="btnOpenImport" title="导入本地图片目录、单图、视频或上传文件">
+        <span class="source-dot" id="sourceDot"></span>
+        <span id="sourceLabel">导入数据源</span>
+      </button>
+      <div class="progress-pill hidden" id="progressPill">
+        已确认 <b id="statDone">0</b> / <span id="statTotal">0</span>
+        <span class="divider">·</span>
+        实例 <b id="statInst">0</b>
+      </div>
+      <button class="btn btn-primary" id="btnOpenExport">导出 YOLO</button>
+    </div>
+  </header>
+
+  <!-- ==================== 视图 A：图片标注工作台 ==================== -->
+  <div class="view-container" id="viewImages">
+    <!-- 空状态引导（启动无需命令行传目录） -->
+    <div class="empty-stage" id="imageEmptyStage">
+      <div class="empty-card">
+        <div class="empty-icon">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+            <rect x="3" y="3" width="18" height="18" rx="3" />
+            <circle cx="8.5" cy="8.5" r="1.5" />
+            <path d="M21 15l-5-5L5 21" />
+          </svg>
+        </div>
+        <h2>开始高精度实例分割标注</h2>
+        <p>导入本地图片目录、单张图片，或直接拖拽上传图片；使用 BiRefNet + 去泛光 FWHM 亚像素定边，一键导出 YOLO-seg。</p>
+        <div class="empty-actions">
+          <button class="btn btn-primary btn-lg" id="btnEmptyImport">导入路径 / 目录</button>
+          <button class="btn btn-outline btn-lg" id="btnEmptyUpload">上传图片</button>
+        </div>
+        <div class="quick-chips" id="emptyQuickChips"></div>
+      </div>
+    </div>
+
+    <!-- 主三栏标注工作区 -->
+    <div class="studio-layout hidden" id="imageStudio">
+      <!-- 左侧精简文件列表 -->
+      <aside class="rail-left">
+        <div class="rail-top">
+          <select id="filterStatus" class="input-sm">
+            <option value="all">全部状态</option>
+            <option value="unsegmented">未分割</option>
+            <option value="segmented">待筛选</option>
+            <option value="done">已确认</option>
+            <option value="empty">负样本空图</option>
+          </select>
+          <input type="text" id="filterQuery" class="input-sm" placeholder="筛选文件名..." />
+        </div>
+
+        <div class="file-list" id="imageList"></div>
+
+        <div class="rail-footer">
+          <div class="pager-row">
+            <button class="btn btn-ghost btn-xs" id="btnPagePrev">上页</button>
+            <span class="muted-xs" id="pageInfo">0 / 0</span>
+            <button class="btn btn-ghost btn-xs" id="btnPageNext">下页</button>
+          </div>
+          <label class="switch-row" title="切到未分割图片时自动运行 BiRefNet">
+            <input type="checkbox" id="chkAutoInfer" />
+            <span>切图自动分割</span>
+          </label>
+          <div class="nav-btns">
+            <button class="btn btn-outline btn-sm" id="btnPrevImg" title="快捷键 A">← 上一张</button>
+            <button class="btn btn-outline btn-sm" id="btnNextImg" title="快捷键 D">下一张 →</button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- 中央画布区 -->
+      <main class="stage-center">
+        <!-- 悬浮精简工具条 -->
+        <div class="floating-toolbar">
+          <div class="tb-group">
+            <button class="tb-btn active" data-tool="select" title="选择与框选多实例 (Q)">选择</button>
+            <button class="tb-btn" data-tool="quick" title="快筛归类：左键归为当前类并确认，右键删除 (W)">快筛</button>
+            <button class="tb-btn" data-tool="roi" title="框选局部区域高分辨率重跑 BiRefNet (R)">局部重跑</button>
+            <button class="tb-btn" data-tool="vertex" title="拖拽顶点、双击边加点、右键删点 (V)">顶点</button>
+            <button class="tb-btn" data-tool="brush" title="画笔补全掩码 ([ / ] 调半径, B)">画笔</button>
+            <button class="tb-btn" data-tool="eraser" title="橡皮擦除掩码，擦断自动拆分 (E)">橡皮</button>
+            <button class="tb-btn" data-tool="polygon" title="手绘多边形，双击或 Enter 闭合 (P)">手绘</button>
+          </div>
+          <span class="tb-sep"></span>
+          <div class="tb-group">
+            <button class="tb-btn" id="btnToggleProb" title="叠加 BiRefNet 概率热力图 (H)">热力图</button>
+            <button class="tb-btn active" id="btnToggleCandidates" title="显示或隐藏灰色待筛选候选 (T)">候选</button>
+            <button class="tb-btn" id="btnFitView" title="适应窗口 (F)">适应</button>
+            <button class="tb-btn" id="btnUndo" title="撤销 (Ctrl+Z)">撤销</button>
+            <button class="tb-btn" id="btnRedo" title="重做 (Ctrl+Y)">重做</button>
+          </div>
+          <span class="tb-sep"></span>
+          <div class="tb-group">
+            <button class="tb-btn tb-accent" id="btnDownloadVis" title="下载当前图片的高清分割可视化效果图 (PNG)">下载效果图</button>
+          </div>
+        </div>
+
+        <!-- 画布主体 -->
+        <div class="canvas-stage" id="canvasWrapper">
+          <canvas id="mainCanvas"></canvas>
+
+          <!-- 局部 ROI 实时预览控制条 -->
+          <div class="roi-bar hidden" id="roiFloating">
+            <span class="roi-badge">局部高清重跑</span>
+            <label class="roi-field">
+              粗阈值 <b id="roiThrVal">0.50</b>
+              <input type="range" id="roiThrSlider" min="0.05" max="0.95" step="0.01" value="0.50" />
+            </label>
+            <label class="roi-field">
+              FWHM <b id="roiFwhmVal">0.45</b>
+              <input type="range" id="roiFwhmSlider" min="0.15" max="0.85" step="0.01" value="0.45" />
+            </label>
+            <select id="roiClassSelect" class="input-xs"></select>
+            <button class="btn btn-success btn-xs" id="btnRoiAccept">确认添加 (Enter)</button>
+            <button class="btn btn-ghost btn-xs" id="btnRoiCancel">取消</button>
+          </div>
+
+          <!-- 推理加载遮罩 -->
+          <div class="stage-loading hidden" id="canvasLoading">
+            <div class="spinner"></div>
+            <span id="loadingText">推理中...</span>
+          </div>
+
+          <!-- 后台批量进度浮卡 -->
+          <div class="batch-toast hidden" id="batchBanner">
+            <div class="batch-toast-head">
+              <span id="batchBannerText">批量预分割中...</span>
+              <button class="btn btn-danger-soft btn-xs" id="btnBannerCancel">停止</button>
+            </div>
+            <div class="progress-bar"><div class="progress-fill" id="batchProgressFill"></div></div>
+          </div>
+        </div>
+
+        <!-- 极简底部状态栏 -->
+        <footer class="stage-status">
+          <span id="statusImageName">-</span>
+          <span id="statusImageSize">-</span>
+          <span id="statusCursor">XY: -</span>
+          <span id="statusZoom">100%</span>
+          <span class="status-brush hidden" id="brushHud">笔刷半径: <b id="brushRadiusVal">10</b>px（[ / ] 调节）</span>
+          <span class="status-shortcuts">滚轮缩放 · 空格平移 · 1/2归类 · W快筛 · M合并 · C清候选 · Enter确认</span>
+        </footer>
+      </main>
+
+      <!-- 右侧简洁属性面板 -->
+      <aside class="inspector-right">
+        <!-- 1. 类别切换 -->
+        <section class="panel-section">
+          <div class="sec-head">
+            <span>类别（快捷键 1 / 2）</span>
+            <button class="link-btn" id="btnOpenClasses">配置</button>
+          </div>
+          <div class="class-tabs" id="classGrid"></div>
+        </section>
+
+        <!-- 2. 自动分割与去泛光核心控制 -->
+        <section class="panel-section">
+          <div class="sec-head">
+            <span>BiRefNet 分割与去泛光</span>
+            <span class="tag" id="probCacheBadge">未缓存</span>
+          </div>
+
+          <div class="btn-pair">
+            <button class="btn btn-primary btn-sm flex-1" id="btnSegmentSingle">分割当前图 (I)</button>
+            <button class="btn btn-outline btn-sm" id="btnOpenBatch">批量处理</button>
+          </div>
+
+          <div class="control-block" id="fwhmSliderGroup">
+            <div class="control-label">
+              <span>去泛光半峰比例 FWHM</span>
+              <b id="valFwhmRatio">0.45</b>
+            </div>
+            <input type="range" id="sliderFwhmRatio" min="0.15" max="0.85" step="0.01" value="0.45" />
+          </div>
+
+          <div class="control-block">
+            <div class="control-label"><span>色域预筛（过滤大屏干扰）</span></div>
+            <select id="selectColorFilter" class="input-sm">
+              <option value="all">全部颜色</option>
+              <option value="blue">仅蓝色系（滤黄/白）</option>
+              <option value="red">仅红色系</option>
+              <option value="blue_red">蓝 + 红系</option>
+            </select>
+          </div>
+
+          <details class="advanced-box">
+            <summary>高级算法参数</summary>
+            <div class="advanced-body">
+              <div class="control-block">
+                <div class="control-label"><span>定边算法</span></div>
+                <select id="selectRefineMode" class="input-sm">
+                  <option value="fwhm">去泛光半峰 FWHM (4×亚像素)</option>
+                  <option value="gradient">传统梯度吸附 (Sobel)</option>
+                  <option value="none">关闭（BiRefNet 原轮廓）</option>
+                </select>
+              </div>
+              <div class="control-block">
+                <div class="control-label"><span>BiRefNet 粗阈值</span><b id="valThreshold">0.50</b></div>
+                <input type="range" id="sliderThreshold" min="0.05" max="0.95" step="0.01" value="0.50" />
+              </div>
+              <div class="control-block">
+                <div class="control-label"><span>最小面积 (px²)</span><b id="valMinArea">60</b></div>
+                <input type="range" id="sliderMinArea" min="10" max="2000" step="10" value="60" />
+              </div>
+              <div class="control-block">
+                <div class="control-label"><span>轮廓简化 ε（0=无损）</span><b id="valSimplifyEps">0.25</b></div>
+                <input type="range" id="sliderSimplifyEps" min="0.0" max="2.0" step="0.05" value="0.25" />
+              </div>
+              <div class="btn-pair">
+                <button class="btn btn-outline btn-xs flex-1" id="btnLockSettings">锁定为全局默认</button>
+                <button class="btn btn-outline btn-xs" id="btnForceInfer">强制重跑</button>
+              </div>
+            </div>
+          </details>
+        </section>
+
+        <!-- 3. 实例列表与精简操作 -->
+        <section class="panel-section panel-grow">
+          <div class="sec-head">
+            <span>实例（确认 <b id="cntAccepted">0</b> · 候选 <b id="cntCandidate">0</b>）</span>
+            <span class="muted-xs">已选 <b id="selectedCount">0</b></span>
+          </div>
+
+          <div class="chip-actions">
+            <button class="chip-btn" id="btnKeepSelected" title="删除除当前选中外的所有其他轮廓">仅保留选中</button>
+            <button class="chip-btn" id="btnMergeTight" title="合并选中多实例为紧致单外轮廓 (M)">合并</button>
+            <button class="chip-btn" id="btnMergeConvex" title="将选中多实例用凸包合并">凸包</button>
+            <button class="chip-btn" id="btnEdgeSnap" title="对选中实例重新执行去泛光半峰定边">去泛光精修</button>
+            <button class="chip-btn" id="btnClearCandidates" title="清除所有未归类的待筛选候选 (C)">清未选候选</button>
+            <button class="chip-btn chip-danger" id="btnDeleteSel" title="删除选中实例 (Del)">删除选中</button>
+          </div>
+
+          <div class="instance-list" id="instanceList"></div>
+        </section>
+
+        <!-- 底部确认动作 -->
+        <div class="inspector-footer">
+          <button class="btn btn-success flex-1" id="btnConfirmNext">确认并下一张 (Enter)</button>
+          <button class="btn btn-outline" id="btnMarkEmpty" title="标记为无目标负样本空图 (N)">空图</button>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- ==================== 视图 B：视频连续推理工作台 ==================== -->
+  <div class="view-container hidden" id="viewVideos">
+    <div class="video-layout">
+      <!-- 左侧视频管理与推理配置 -->
+      <aside class="video-sidebar">
+        <section class="panel-section">
+          <div class="sec-head">
+            <span>视频源列表</span>
+            <button class="link-btn" id="btnVideoImport">+ 导入/上传</button>
+          </div>
+          <div class="video-list" id="videoList">
+            <div class="empty-inline">暂未导入视频，点击右上角导入路径或上传</div>
+          </div>
+        </section>
+
+        <section class="panel-section">
+          <div class="sec-head"><span>连续推理参数</span></div>
+          <div class="grid-2">
+            <div class="control-block">
+              <div class="control-label"><span>定边算法</span></div>
+              <select id="vidRefineMode" class="input-sm">
+                <option value="fwhm">去泛光 FWHM</option>
+                <option value="gradient">梯度吸附</option>
+                <option value="none">关闭</option>
+              </select>
+            </div>
+            <div class="control-block">
+              <div class="control-label"><span>色域预筛</span></div>
+              <select id="vidColorFilter" class="input-sm">
+                <option value="all">全部颜色</option>
+                <option value="blue">仅蓝色系</option>
+                <option value="red">仅红色系</option>
+                <option value="blue_red">蓝 + 红</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="control-block">
+            <div class="control-label"><span>FWHM 半峰比例</span><b id="vidFwhmVal">0.45</b></div>
+            <input type="range" id="vidFwhmRatio" min="0.15" max="0.85" step="0.01" value="0.45" />
+          </div>
+
+          <div class="grid-2">
+            <div class="control-block">
+              <div class="control-label"><span>起始帧</span></div>
+              <input type="number" id="vidStartFrame" class="input-sm" value="0" min="0" />
+            </div>
+            <div class="control-block">
+              <div class="control-label"><span>最大帧数（空=全片）</span></div>
+              <input type="number" id="vidMaxFrames" class="input-sm" value="150" min="1" placeholder="全片" />
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="control-block">
+              <div class="control-label"><span>抽帧步长</span></div>
+              <input type="number" id="vidStride" class="input-sm" value="1" min="1" max="30" />
+            </div>
+            <div class="control-block">
+              <div class="control-label"><span>Batch / 精度</span></div>
+              <select id="vidHalf" class="input-sm">
+                <option value="false">FP32 高精度</option>
+                <option value="true">FP16 快速</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="btn-pair">
+            <button class="btn btn-primary flex-1" id="btnStartVideoJob">开始连续推理</button>
+            <button class="btn btn-danger-soft hidden" id="btnCancelVideoJob">停止</button>
+          </div>
+        </section>
+
+        <section class="panel-section panel-grow">
+          <div class="sec-head"><span>推理任务记录</span></div>
+          <div class="video-jobs-list" id="videoJobsList">
+            <div class="empty-inline">暂无推理任务</div>
+          </div>
+        </section>
+      </aside>
+
+      <!-- 右侧视频可视化播放与逐帧检视 -->
+      <main class="video-stage">
+        <div class="video-stage-head">
+          <div>
+            <h3 id="vidStageTitle">视频连续推理可视化预览</h3>
+            <p class="muted-xs" id="vidStageMeta">导入视频并启动推理后，可在此实时预览、逐帧检视连续稳定性，并下载可视化 MP4。</p>
+          </div>
+          <div class="video-stage-actions">
+            <button class="btn btn-outline btn-sm" id="btnExtractFrame" disabled>抽当前帧去精标</button>
+            <button class="btn btn-outline btn-sm" id="btnDownloadVideoFrame" disabled>下载当前帧 (PNG)</button>
+            <button class="btn btn-primary btn-sm" id="btnDownloadVideo" disabled>下载可视化视频 (MP4)</button>
+          </div>
+        </div>
+
+        <div class="video-progress-wrap hidden" id="vidProgressWrap">
+          <div class="control-label">
+            <span id="vidProgressText">推理中...</span>
+            <b id="vidProgressPct">0%</b>
+          </div>
+          <div class="progress-bar"><div class="progress-fill" id="vidProgressFill"></div></div>
+        </div>
+
+        <div class="video-viewport">
+          <img id="videoPreviewImg" class="video-preview-img hidden" alt="视频分割预览帧" />
+          <div class="video-placeholder" id="videoPlaceholder">
+            <p>请选择左侧视频并点击「开始连续推理」</p>
+            <span class="muted-xs">支持本地视频路径、视频目录与浏览器上传，推理完成后支持逐帧拖拽检视与 MP4 下载</span>
+          </div>
+        </div>
+
+        <div class="video-player-bar">
+          <button class="btn btn-outline btn-sm" id="btnVidPlay" disabled>播放</button>
+          <button class="btn btn-ghost btn-sm" id="btnVidStepPrev" disabled>‹ 上帧</button>
+          <button class="btn btn-ghost btn-sm" id="btnVidStepNext" disabled>下帧 ›</button>
+          <input type="range" id="vidScrubber" min="0" max="0" value="0" disabled class="flex-1" />
+          <span class="muted-xs" id="vidFrameCounter">0 / 0</span>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- ==================== 弹窗 1：统一导入数据源（6种方式） ==================== -->
+  <div class="modal-backdrop hidden" id="modalImport">
+    <div class="modal modal-md">
+      <div class="modal-head">
+        <h3>导入数据源</h3>
+        <button class="icon-btn" data-close="modalImport">×</button>
+      </div>
+      <div class="modal-tabs">
+        <button class="modal-tab active" data-import-tab="path">本地路径导入</button>
+        <button class="modal-tab" data-import-tab="upload">浏览器上传</button>
+      </div>
+      <div class="modal-body">
+        <!-- 本地路径导入 -->
+        <div id="importTabPath">
+          <p class="help-text">支持输入服务器上的 <b>图片目录</b>、<b>单张图片路径</b>、<b>视频目录</b> 或 <b>单个视频路径</b>，系统自动识别类型。</p>
+          <div class="input-group">
+            <input type="text" id="importPathInput" placeholder="例如：/home/yhnie/auto_label/data/images 或 .../output.avi" />
+            <button class="btn btn-primary" id="btnSubmitImportPath">导入</button>
+          </div>
+          <div class="quick-section">
+            <div class="quick-title">快捷路径 &amp; 最近打开</div>
+            <div class="quick-list" id="modalQuickPaths"></div>
+          </div>
+        </div>
+
+        <!-- 上传图片/视频 -->
+        <div id="importTabUpload" class="hidden">
+          <div class="upload-grid">
+            <label class="dropzone" id="dropImages">
+              <input type="file" id="uploadImagesInput" accept="image/*" multiple hidden />
+              <strong>上传单张 / 多张图片</strong>
+              <span>点击选择或拖拽 JPG / PNG / BMP / WEBP</span>
+            </label>
+            <label class="dropzone" id="dropVideo">
+              <input type="file" id="uploadVideoInput" accept="video/*" hidden />
+              <strong>上传视频文件</strong>
+              <span>点击选择或拖拽 MP4 / AVI / MOV / MKV</span>
+            </label>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 弹窗 2：批量图片预分割 / 纯CPU重算 ==================== -->
+  <div class="modal-backdrop hidden" id="modalBatch">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>批量 BiRefNet 预分割 / 统一重算</h3>
+        <button class="icon-btn" data-close="modalBatch">×</button>
+      </div>
+      <div class="modal-body">
+        <p class="help-text">批量推理会缓存每张图的 BiRefNet 软概率图；已有缓存后可选「纯 CPU 重算」按锁定 FWHM 参数统一刷新全部边缘。</p>
+        <div class="form-field">
+          <label>处理范围</label>
+          <select id="batchMode">
+            <option value="unsegmented">仅未分割的图片（推荐）</option>
+            <option value="cached_reextract">已缓存图片统一重算去泛光边缘（纯 CPU）</option>
+            <option value="range">指定索引范围</option>
+            <option value="all">全部图片</option>
+          </select>
+        </div>
+        <div class="grid-2 hidden" id="batchRangeRow">
+          <div class="form-field"><label>起始索引</label><input type="number" id="batchStartIdx" value="0" min="0" /></div>
+          <div class="form-field"><label>结束索引</label><input type="number" id="batchEndIdx" value="100" min="1" /></div>
+        </div>
+        <div class="grid-2">
+          <div class="form-field"><label>Batch Size</label><input type="number" id="batchSize" value="4" min="1" max="16" /></div>
+          <div class="form-field">
+            <label>推理精度</label>
+            <select id="batchHalf">
+              <option value="false">FP32 高精度</option>
+              <option value="true">FP16 快速</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="form-field">
+            <label>定边算法</label>
+            <select id="batchRefineMode">
+              <option value="fwhm">去泛光半峰 FWHM</option>
+              <option value="gradient">梯度吸附</option>
+              <option value="none">关闭</option>
+            </select>
+          </div>
+          <div class="form-field"><label>FWHM 半峰比例</label><input type="number" id="batchFwhmRatio" value="0.45" min="0.15" max="0.85" step="0.05" /></div>
+        </div>
+        <div class="grid-2">
+          <div class="form-field">
+            <label>色域预筛</label>
+            <select id="batchColorFilter">
+              <option value="all">全部颜色</option>
+              <option value="blue">仅蓝色系</option>
+              <option value="red">仅红色系</option>
+              <option value="blue_red">蓝 + 红系</option>
+            </select>
+          </div>
+          <div class="form-field"><label>BiRefNet 粗阈值</label><input type="number" id="batchThreshold" value="0.50" min="0.05" max="0.95" step="0.05" /></div>
+        </div>
+        <div class="grid-2">
+          <div class="form-field"><label>最小面积 (px²)</label><input type="number" id="batchMinArea" value="60" min="1" /></div>
+          <div class="form-field"><label>简化精度 ε (px)</label><input type="number" id="batchSimplifyEps" value="0.25" min="0.0" max="2.0" step="0.05" /></div>
+        </div>
+        <label class="switch-row"><input type="checkbox" id="batchOverwriteProb" /><span>强制覆盖已有概率图缓存</span></label>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-outline" data-close="modalBatch">取消</button>
+        <button class="btn btn-primary" id="btnStartBatch">开始后台处理</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 弹窗 3：类别配置 ==================== -->
+  <div class="modal-backdrop hidden" id="modalClasses">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>类别配置（YOLO class_id）</h3>
+        <button class="icon-btn" data-close="modalClasses">×</button>
+      </div>
+      <div class="modal-body">
+        <div id="classEditorList"></div>
+        <button class="btn btn-outline btn-xs" id="btnAddClassRow">+ 添加类别</button>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-outline" data-close="modalClasses">取消</button>
+        <button class="btn btn-primary" id="btnSaveClasses">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 弹窗 4：导出 YOLO-seg ==================== -->
+  <div class="modal-backdrop hidden" id="modalExport">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>导出 YOLO 实例分割数据集</h3>
+        <button class="icon-btn" data-close="modalExport">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-field">
+          <label>导出目录（留空则默认写入 workspace/exports/）</label>
+          <input type="text" id="exportDir" placeholder="留空使用默认路径" />
+        </div>
+        <div class="grid-2">
+          <div class="form-field"><label>验证集比例 (val_ratio)</label><input type="number" id="exportValRatio" value="0.2" min="0" max="0.5" step="0.05" /></div>
+          <div class="form-field"><label>随机种子</label><input type="number" id="exportSeed" value="42" /></div>
+        </div>
+        <label class="switch-row"><input type="checkbox" id="exportCopyImages" /><span>复制原图文件（不勾选则使用软链接）</span></label>
+        <label class="switch-row"><input type="checkbox" id="exportIncludePartial" /><span>包含未点“确认”但已有已接受实例的图片</span></label>
+        <pre class="export-log hidden" id="exportResult"></pre>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-outline" data-close="modalExport">关闭</button>
+        <button class="btn btn-success" id="btnRunExport">执行导出</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toastContainer"></div>
+
+  <script src="/static/js/api.js"></script>
+  <script src="/static/js/canvas.js"></script>
+  <script src="/static/js/video_studio.js"></script>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>
