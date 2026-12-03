@@ -274,6 +274,22 @@ class TestSegLabelAPI(unittest.TestCase):
         self.assertEqual(p2["stats"]["done"], 2)
         self.assertEqual(p2["stats"]["empty"], 1)
 
+        # 测试重命名当前用户空间（auto_user -> zhangsan），保留全部标注且拒绝覆盖已有用户 bob
+        r_conflict = c2.post("/api/v1/users/rename", json={"new_user_id": "bob"}, headers=hdr)
+        self.assertEqual(r_conflict.status_code, 409)
+
+        r_ren = c2.post("/api/v1/users/rename", json={"new_user_id": "zhangsan"}, headers=hdr)
+        self.assertEqual(r_ren.status_code, 200, r_ren.text)
+        self.assertEqual(r_ren.json()["user_id"], "zhangsan")
+        self.assertEqual(r_ren.json()["project"]["stats"]["done"], 2)
+        self.assertEqual(r_ren.json()["project"]["stats"]["empty"], 1)
+
+        # 换新浏览器直接用 zhangsan 访问，验证所有标注完整保留
+        p_new = c2.get("/api/v1/project", headers={"X-User-Id": "zhangsan"}).json()
+        self.assertTrue(p_new["ready"])
+        self.assertEqual(p_new["stats"]["done"], 2)
+        self.assertEqual(p_new["stats"]["empty"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

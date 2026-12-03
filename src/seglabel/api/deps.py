@@ -9,9 +9,12 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import re
+import shutil
 import threading
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Dict, List, Optional
 
 from fastapi import Header, Query, Request
@@ -107,6 +110,47 @@ class AppContainer:
                     }
                 )
             return result
+
+    def rename_user(self, raw_old_id: str, raw_new_id: str) -> UserSession:
+        """将当前用户空间整体安全重命名（保留全部标注、概率缓存、上传与导出数据）。"""
+        old_uid = sanitize_user_id(raw_old_id)
+        new_uid = sanitize_user_id(raw_new_id)
+        if not raw_new_id or not raw_new_id.strip():
+            raise ValueError("新用户名不能为空")
+        if old_uid == new_uid:
+            return self.get_session(old_uid)
+
+        with self._lock:
+            old_dir = self.users_root / old_uid
+            new_dir = self.users_root / new_uid
+            if new_uid in self._sessions or new_dir.exists():
+                raise FileExistsError(f"用户名 '{new_uid}' 已存在，请换个名称或直接点击「切换」进入该空间")
+
+            old_sess = self._sessions.get(old_uid)
+            if old_sess is not None:
+                if old_sess.batch.status().get("running"):
+                    raise RuntimeError("当前空间有批量分割任务正在运行，请等待完成或先停止后再重命名")
+                if any(j.get("status") == "running" for j in old_sess.video.list_jobs()):
+                    raise RuntimeError("当前空间有视频推理任务正在运行，请等待完成或先停止后再重命名")
+                old_sess.workspace.flush_project_meta()
+                old_sess.workspace._save_global_state()
+                self._sessions.pop(old_uid, None)
+
+            if old_dir.exists():
+                shutil.move(str(old_dir), str(new_dir))
+                # 同步修正 state.json / project.json 中指向原用户目录（如 uploads）的绝对路径
+                old_prefix = str(old_dir.resolve())
+                new_prefix = str(new_dir.resolve())
+                for json_file in [new_dir / "state.json", *(new_dir / "projects").glob("*/project.json")]:
+                    if json_file.is_file():
+                        try:
+                            text = json_file.read_text(encoding="utf-8")
+                            if old_prefix in text:
+                                json_file.write_text(text.replace(old_prefix, new_prefix), encoding="utf-8")
+                        except Exception:
+                            pass
+
+            return self.get_session(new_uid)
 
     def flush_all(self) -> None:
         with self._lock:

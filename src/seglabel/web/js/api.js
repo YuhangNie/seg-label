@@ -57,6 +57,8 @@ window.SegAPI = (() => {
     getUserId,
     setUserId,
     listUsers: () => request("/users"),
+    renameUser: (newUserId) =>
+      request("/users/rename", { method: "POST", body: JSON.stringify({ new_user_id: newUserId }) }),
     getProject: () => request("/project"),
     importPath: (path, hint = null) =>
       request(`/sources/import-path${hint ? `?hint=${encodeURIComponent(hint)}` : ""}`, {

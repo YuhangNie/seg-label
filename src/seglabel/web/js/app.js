@@ -1047,7 +1047,8 @@
   }
 
   async function openUserModal() {
-    $("userIdInput").value = api.getUserId();
+    $("renameUserInput").value = api.getUserId();
+    $("userIdInput").value = "";
     const list = $("existingUsersList");
     list.innerHTML = `<div class="muted-xs">加载中...</div>`;
     openModal("modalUser");
@@ -1065,12 +1066,34 @@
           </div>
           <span class="tag${isCurrent ? " tag-ok" : ""}">${isCurrent ? "当前" : "切换"}</span>
         `;
-        row.addEventListener("click", () => switchUserSession(u.user_id));
+        row.addEventListener("click", () => {
+          if (!isCurrent) switchUserSession(u.user_id);
+        });
         list.appendChild(row);
       }
       if (!list.children.length) list.innerHTML = `<div class="muted-xs">暂无其他用户空间</div>`;
     } catch (_) {
       list.innerHTML = "";
+    }
+  }
+
+  async function renameCurrentUserSession(rawNewUid) {
+    const clean = (rawNewUid || "").trim();
+    if (!clean) {
+      toast("请输入新的用户名", "error");
+      return;
+    }
+    try {
+      if (state.currentImage && state.saveTimer) await saveCurrentAnnotation();
+      const res = await api.renameUser(clean);
+      const finalUid = api.setUserId(res.user_id);
+      $("userLabel").textContent = `用户: ${finalUid}`;
+      closeModal("modalUser");
+      await applyProjectInfo(res.project, Boolean(res.project.ready), state.currentImage);
+      videoStudio.setVideos(res.project.videos || []);
+      toast(`已将当前空间重命名为「${finalUid}」，全部标注数据已保留`, "success");
+    } catch (err) {
+      toast(`重命名失败: ${err.message}`, "error");
     }
   }
 
@@ -1108,6 +1131,10 @@
     );
 
     $("btnOpenUser").addEventListener("click", openUserModal);
+    $("btnRenameUser").addEventListener("click", () => renameCurrentUserSession($("renameUserInput").value));
+    $("renameUserInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") renameCurrentUserSession($("renameUserInput").value);
+    });
     $("btnSwitchUser").addEventListener("click", () => switchUserSession($("userIdInput").value));
     $("userIdInput").addEventListener("keydown", (e) => {
       if (e.key === "Enter") switchUserSession($("userIdInput").value);
