@@ -57,6 +57,7 @@ window.SegAPI = (() => {
     getUserId,
     setUserId,
     listUsers: () => request("/users"),
+    cleanupEmptyUsers: () => request("/users/cleanup", { method: "POST" }),
     renameUser: (newUserId) =>
       request("/users/rename", { method: "POST", body: JSON.stringify({ new_user_id: newUserId }) }),
     getProject: () => request("/project"),

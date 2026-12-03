@@ -51,6 +51,13 @@ class Settings:
     data_dir: Path = field(default_factory=lambda: (PROJECT_ROOT / "data").resolve())
     device: str = field(default_factory=lambda: os.getenv("SEGLABEL_DEVICE", "auto"))
     half: bool = field(default_factory=lambda: os.getenv("SEGLABEL_HALF", "0").lower() in ("1", "true", "yes"))
+    # 未导入任何数据源的空用户空间自动清理超时（秒，默认 1800 = 30 分钟）
+    empty_user_ttl_seconds: int = field(
+        default_factory=lambda: int(os.getenv("SEGLABEL_EMPTY_USER_TTL_SECONDS", "1800"))
+    )
+    empty_user_cleanup_interval_seconds: int = field(
+        default_factory=lambda: int(os.getenv("SEGLABEL_CLEANUP_INTERVAL_SECONDS", "300"))
+    )
 
     # 算法默认参数（高精度去泛光 FWHM + 4x 亚像素外轮廓）
     default_threshold: float = 0.50

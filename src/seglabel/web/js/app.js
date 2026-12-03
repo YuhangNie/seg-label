@@ -1046,34 +1046,38 @@
     }
   }
 
+  function renderExistingUsersList(users) {
+    const list = $("existingUsersList");
+    list.innerHTML = "";
+    for (const u of users || []) {
+      const row = document.createElement("div");
+      row.className = "quick-row";
+      const isCurrent = u.user_id === api.getUserId();
+      row.innerHTML = `
+        <div>
+          <div style="font-weight:600;font-size:12.5px">${u.user_id}${isCurrent ? "（当前）" : ""}</div>
+          <div class="quick-row-path">${u.source_path || (u.ready ? "已有工作区数据" : "尚未导入数据源")}</div>
+        </div>
+        <span class="tag${isCurrent ? " tag-ok" : ""}">${isCurrent ? "当前" : "切换"}</span>
+      `;
+      row.addEventListener("click", () => {
+        if (!isCurrent) switchUserSession(u.user_id);
+      });
+      list.appendChild(row);
+    }
+    if (!list.children.length) list.innerHTML = `<div class="muted-xs">暂无其他用户空间</div>`;
+  }
+
   async function openUserModal() {
     $("renameUserInput").value = api.getUserId();
     $("userIdInput").value = "";
-    const list = $("existingUsersList");
-    list.innerHTML = `<div class="muted-xs">加载中...</div>`;
+    $("existingUsersList").innerHTML = `<div class="muted-xs">加载中...</div>`;
     openModal("modalUser");
     try {
       const res = await api.listUsers();
-      list.innerHTML = "";
-      for (const u of res.users || []) {
-        const row = document.createElement("div");
-        row.className = "quick-row";
-        const isCurrent = u.user_id === api.getUserId();
-        row.innerHTML = `
-          <div>
-            <div style="font-weight:600;font-size:12.5px">${u.user_id}${isCurrent ? "（当前）" : ""}</div>
-            <div class="quick-row-path">${u.source_path || "尚未导入数据源"}</div>
-          </div>
-          <span class="tag${isCurrent ? " tag-ok" : ""}">${isCurrent ? "当前" : "切换"}</span>
-        `;
-        row.addEventListener("click", () => {
-          if (!isCurrent) switchUserSession(u.user_id);
-        });
-        list.appendChild(row);
-      }
-      if (!list.children.length) list.innerHTML = `<div class="muted-xs">暂无其他用户空间</div>`;
+      renderExistingUsersList(res.users);
     } catch (_) {
-      list.innerHTML = "";
+      $("existingUsersList").innerHTML = "";
     }
   }
 
@@ -1131,6 +1135,15 @@
     );
 
     $("btnOpenUser").addEventListener("click", openUserModal);
+    $("btnCleanupUsers").addEventListener("click", async () => {
+      try {
+        const res = await api.cleanupEmptyUsers();
+        renderExistingUsersList(res.users);
+        toast(res.count > 0 ? `已清理 ${res.count} 个未导入数据源的空空间` : "没有可清理的空空间", "success");
+      } catch (err) {
+        toast(`清理失败: ${err.message}`, "error");
+      }
+    });
     $("btnRenameUser").addEventListener("click", () => renameCurrentUserSession($("renameUserInput").value));
     $("renameUserInput").addEventListener("keydown", (e) => {
       if (e.key === "Enter") renameCurrentUserSession($("renameUserInput").value);

@@ -290,6 +290,25 @@ class TestSegLabelAPI(unittest.TestCase):
         self.assertEqual(p_new["stats"]["done"], 2)
         self.assertEqual(p_new["stats"]["empty"], 1)
 
+        # 测试长时间未导入数据源的空用户自动清理 & 手动立即清理（绝不误删 zhangsan）
+        self.assertEqual(c2.get("/api/v1/project", headers={"X-User-Id": "ghost_old"}).status_code, 200)
+        self.assertEqual(c2.get("/api/v1/project", headers={"X-User-Id": "ghost_new"}).status_code, 200)
+        # 将 ghost_old 的最后活跃时间回调到 TTL 之前
+        restarted_app.state.container._last_seen["ghost_old"] = time.time() - 7200
+
+        users_after_gc = [u["user_id"] for u in c2.get("/api/v1/users", headers={"X-User-Id": "zhangsan"}).json()["users"]]
+        self.assertNotIn("ghost_old", users_after_gc)
+        self.assertIn("ghost_new", users_after_gc)
+        self.assertIn("zhangsan", users_after_gc)
+
+        # 手动一键清理空空间：立即删除 ghost_new，保留 zhangsan
+        r_clean = c2.post("/api/v1/users/cleanup", headers={"X-User-Id": "zhangsan"})
+        self.assertEqual(r_clean.status_code, 200, r_clean.text)
+        self.assertIn("ghost_new", r_clean.json()["deleted"])
+        remaining_uids = [u["user_id"] for u in r_clean.json()["users"]]
+        self.assertNotIn("ghost_new", remaining_uids)
+        self.assertIn("zhangsan", remaining_uids)
+
 
 if __name__ == "__main__":
     unittest.main()

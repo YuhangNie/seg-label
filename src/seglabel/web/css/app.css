@@ -1124,11 +1124,14 @@ input[type="range"] {
 .modal {
   width: 470px;
   max-width: 92vw;
+  max-height: 86vh;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 14px;
   box-shadow: var(--shadow-lg);
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
 .modal-md { width: 560px; }
@@ -1139,6 +1142,7 @@ input[type="range"] {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-shrink: 0;
 }
 
 .modal-head h3 {
@@ -1161,6 +1165,7 @@ input[type="range"] {
   padding: 0 18px;
   border-bottom: 1px solid var(--border);
   gap: 16px;
+  flex-shrink: 0;
 }
 
 .modal-tab {
@@ -1185,6 +1190,9 @@ input[type="range"] {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
 }
 
 .modal-foot {
@@ -1194,6 +1202,7 @@ input[type="range"] {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .help-text {
@@ -1218,12 +1227,18 @@ input[type="range"] {
   font-size: 12px;
   font-weight: 600;
   color: var(--ink-secondary);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
 }
 
 .quick-list {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
 .quick-row {

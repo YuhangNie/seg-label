@@ -3,19 +3,22 @@
 架构原则：
 - GPU 模型引擎 (BiRefNetEngine) 全局单例共享（线程安全锁保护），避免多用户重复占满显存；
 - 工作区、上传文件、标注缓存、批量任务、视频推理任务与 ROI 缓存均按 user_id 严格隔离在
-  `workspace/users/<user_id>/` 下，多人并发使用互不干扰。
+  `workspace/users/<user_id>/` 下，多人并发使用互不干扰；
+- 长时间未导入任何数据源的空用户空间将按 TTL 自动清理，防止随机浏览器会话堆积。
 """
 
 from __future__ import annotations
 
 import dataclasses
 import json
+import logging
 import re
 import shutil
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Set, Tuple
 
 from fastapi import Header, Query, Request
 
@@ -24,6 +27,8 @@ from ..services.batch_service import BatchSegmentService
 from ..services.video_service import VideoService
 from ..services.workspace_service import RoiCache, WorkspaceService
 from ..vision.engine import BiRefNetEngine
+
+logger = logging.getLogger("seglabel.api.deps")
 
 _USER_ID_RE = re.compile(r"[^a-zA-Z0-9_\-]+")
 
@@ -63,10 +68,14 @@ class AppContainer:
         self.users_root.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._sessions: Dict[str, UserSession] = {}
+        self._last_seen: Dict[str, float] = {}
+        self._stop_event = threading.Event()
+        self._cleanup_thread: Optional[threading.Thread] = None
 
     def get_session(self, raw_user_id: Optional[str]) -> UserSession:
         uid = sanitize_user_id(raw_user_id)
         with self._lock:
+            self._last_seen[uid] = time.time()
             session = self._sessions.get(uid)
             if session is not None:
                 return session
@@ -90,8 +99,126 @@ class AppContainer:
             self._sessions[uid] = session
             return session
 
-    def list_users(self) -> List[Dict[str, object]]:
-        """列出服务器上所有已有独立工作区的用户标识。"""
+    def _inspect_user_data(self, uid: str, user_dir: Path) -> Tuple[bool, Optional[str]]:
+        """判断用户空间是否导入过数据源或存在有效数据；返回 (has_data, source_path)。"""
+        sess = self._sessions.get(uid)
+        if sess is not None:
+            if sess.batch.status().get("running"):
+                return True, str(sess.workspace.source_path) if sess.workspace.source_path else None
+            if any(j.get("status") == "running" for j in sess.video.list_jobs()):
+                return True, str(sess.workspace.source_path) if sess.workspace.source_path else None
+            if sess.workspace.is_ready and sess.workspace.source_path:
+                return True, str(sess.workspace.source_path)
+            if sess.video.list_videos():
+                return True, sess.video.list_videos()[0].get("path")
+
+        if not user_dir.is_dir():
+            return False, None
+
+        # 检查磁盘 state.json（服务重启后也能识别已有数据源的用户）
+        state_file = user_dir / "state.json"
+        if state_file.is_file():
+            try:
+                data = json.loads(state_file.read_text(encoding="utf-8"))
+                last_active = data.get("last_active")
+                if isinstance(last_active, dict) and last_active.get("path"):
+                    return True, str(last_active["path"])
+                recent = data.get("recent_sources") or []
+                if recent:
+                    return True, str(recent[0].get("path") or "")
+            except Exception:
+                pass
+
+        # 检查是否存在项目、上传文件、视频任务或导出产物
+        for sub in ("projects", "uploads/images", "uploads/videos", "video_jobs", "exports"):
+            sub_dir = user_dir / sub
+            if sub_dir.is_dir():
+                try:
+                    if any(not p.name.startswith(".") for p in sub_dir.iterdir()):
+                        return True, None
+                except OSError:
+                    pass
+
+        return False, None
+
+    def _last_activity_ts(self, uid: str, user_dir: Path) -> float:
+        if uid in self._last_seen:
+            return self._last_seen[uid]
+        latest = 0.0
+        if user_dir.exists():
+            try:
+                latest = max(latest, user_dir.stat().st_mtime)
+                for sub in user_dir.iterdir():
+                    try:
+                        latest = max(latest, sub.stat().st_mtime)
+                    except OSError:
+                        pass
+            except OSError:
+                pass
+        return latest
+
+    def cleanup_empty_users(
+        self,
+        ttl_seconds: Optional[float] = None,
+        exclude_user_ids: Optional[Set[str]] = None,
+    ) -> List[str]:
+        """清理超过 ttl_seconds 未导入任何数据源的空用户空间（绝不删除任何有数据/任务的用户）。"""
+        ttl = float(self.settings.empty_user_ttl_seconds if ttl_seconds is None else ttl_seconds)
+        excluded = {sanitize_user_id(u) for u in (exclude_user_ids or set()) if u}
+        now = time.time()
+        deleted: List[str] = []
+
+        with self._lock:
+            names = set(self._sessions.keys())
+            if self.users_root.is_dir():
+                for child in self.users_root.iterdir():
+                    if child.is_dir() and not child.name.startswith("."):
+                        names.add(child.name)
+
+            for uid in sorted(names):
+                if uid in excluded:
+                    continue
+                user_dir = self.users_root / uid
+                has_data, _ = self._inspect_user_data(uid, user_dir)
+                if has_data:
+                    continue
+                last_ts = self._last_activity_ts(uid, user_dir)
+                if (now - last_ts) >= ttl:
+                    self._sessions.pop(uid, None)
+                    self._last_seen.pop(uid, None)
+                    if user_dir.exists():
+                        shutil.rmtree(user_dir, ignore_errors=True)
+                    deleted.append(uid)
+
+        if deleted:
+            logger.info("自动清理 %d 个长时间未导入数据源的空用户空间: %s", len(deleted), ", ".join(deleted[:10]))
+        return deleted
+
+    def start_cleanup_loop(self) -> None:
+        """启动后台定期清理守护线程，并在启动时立即执行一次过期空用户清理。"""
+        self.cleanup_empty_users()
+        interval = max(30, int(self.settings.empty_user_cleanup_interval_seconds))
+        self._stop_event.clear()
+
+        def _loop():
+            while not self._stop_event.wait(interval):
+                try:
+                    self.cleanup_empty_users()
+                except Exception:
+                    logger.exception("定期清理空用户空间出错")
+
+        self._cleanup_thread = threading.Thread(target=_loop, daemon=True, name="seglabel-user-gc")
+        self._cleanup_thread.start()
+
+    def stop_cleanup_loop(self) -> None:
+        self._stop_event.set()
+
+    def list_users(self, current_user_id: Optional[str] = None) -> List[Dict[str, object]]:
+        """列出服务器上所有已有独立工作区的用户标识（自动先清理过期的空空间）。"""
+        exclude = {current_user_id} if current_user_id else set()
+        self.cleanup_empty_users(exclude_user_ids=exclude)
+        cur_uid = sanitize_user_id(current_user_id) if current_user_id else None
+
         with self._lock:
             names = set(self._sessions.keys())
             if self.users_root.is_dir():
@@ -101,14 +228,18 @@ class AppContainer:
             result = []
             for uid in sorted(names):
                 sess = self._sessions.get(uid)
+                user_dir = self.users_root / uid
+                has_data, src_path = self._inspect_user_data(uid, user_dir)
                 result.append(
                     {
                         "user_id": uid,
                         "active_in_memory": sess is not None,
-                        "ready": sess.workspace.is_ready if sess else False,
-                        "source_path": str(sess.workspace.source_path) if (sess and sess.workspace.source_path) else None,
+                        "ready": has_data,
+                        "source_path": src_path,
                     }
                 )
+            # 排序：当前用户最前 -> 已导入数据源的用户 -> 其余空空间
+            result.sort(key=lambda u: (0 if u["user_id"] == cur_uid else (1 if u["ready"] else 2), u["user_id"]))
             return result
 
     def rename_user(self, raw_old_id: str, raw_new_id: str) -> UserSession:
@@ -135,10 +266,10 @@ class AppContainer:
                 old_sess.workspace.flush_project_meta()
                 old_sess.workspace._save_global_state()
                 self._sessions.pop(old_uid, None)
+            self._last_seen.pop(old_uid, None)
 
             if old_dir.exists():
                 shutil.move(str(old_dir), str(new_dir))
-                # 同步修正 state.json / project.json 中指向原用户目录（如 uploads）的绝对路径
                 old_prefix = str(old_dir.resolve())
                 new_prefix = str(new_dir.resolve())
                 for json_file in [new_dir / "state.json", *(new_dir / "projects").glob("*/project.json")]:

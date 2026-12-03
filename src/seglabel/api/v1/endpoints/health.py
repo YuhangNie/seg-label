@@ -1,6 +1,7 @@
 """健康检查、用户会话列表/重命名与系统运行信息端点。"""
 
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Optional
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from ...deps import AppContainer, ServiceContainer, get_app_container, get_container
@@ -21,12 +22,36 @@ def health(app_c: AppContainer = Depends(get_app_container)):
         "model_loaded": app_c.engine.is_loaded,
         "weights_exists": (app_c.settings.weights_dir / "model.safetensors").is_file(),
         "active_users": len(app_c.list_users()),
+        "empty_user_ttl_seconds": app_c.settings.empty_user_ttl_seconds,
     }
 
 
 @router.get("/users")
-def list_users(app_c: AppContainer = Depends(get_app_container)):
-    return {"users": app_c.list_users()}
+def list_users(
+    x_user_id: Optional[str] = Header(default=None, alias="X-User-Id"),
+    user_id: Optional[str] = Query(default=None),
+    app_c: AppContainer = Depends(get_app_container),
+):
+    return {
+        "users": app_c.list_users(current_user_id=x_user_id or user_id),
+        "empty_user_ttl_seconds": app_c.settings.empty_user_ttl_seconds,
+    }
+
+
+@router.post("/users/cleanup")
+def cleanup_empty_users(
+    x_user_id: Optional[str] = Header(default=None, alias="X-User-Id"),
+    user_id: Optional[str] = Query(default=None),
+    app_c: AppContainer = Depends(get_app_container),
+):
+    """立即清理所有未导入数据源的空用户空间（保留当前调用用户及所有含数据用户）。"""
+    cur = x_user_id or user_id
+    deleted = app_c.cleanup_empty_users(ttl_seconds=0.0, exclude_user_ids={cur} if cur else None)
+    return {
+        "deleted": deleted,
+        "count": len(deleted),
+        "users": app_c.list_users(current_user_id=cur),
+    }
 
 
 @router.post("/users/rename")
