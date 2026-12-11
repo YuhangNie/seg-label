@@ -195,17 +195,31 @@ class AppContainer:
         return deleted
 
     def start_cleanup_loop(self) -> None:
-        """启动后台定期清理守护线程，并在启动时立即执行一次过期空用户清理。"""
+        """启动后台定期维护守护线程（过期空用户清理 + GPU 模型空闲自动卸载）。"""
         self.cleanup_empty_users()
-        interval = max(30, int(self.settings.empty_user_cleanup_interval_seconds))
+        user_gc_interval = max(30, int(self.settings.empty_user_cleanup_interval_seconds))
+        idle_unload = int(self.settings.model_idle_unload_seconds)
+        if idle_unload > 0:
+            tick = min(30, max(1, idle_unload // 2)) if idle_unload < 60 else 30
+        else:
+            tick = user_gc_interval
         self._stop_event.clear()
 
         def _loop():
-            while not self._stop_event.wait(interval):
-                try:
-                    self.cleanup_empty_users()
-                except Exception:
-                    logger.exception("定期清理空用户空间出错")
+            next_user_gc = time.monotonic() + user_gc_interval
+            while not self._stop_event.wait(tick):
+                if idle_unload > 0:
+                    try:
+                        self.engine.unload_if_idle(idle_unload)
+                    except Exception:
+                        logger.exception("检查 GPU 模型空闲卸载出错")
+                now_mono = time.monotonic()
+                if now_mono >= next_user_gc:
+                    next_user_gc = now_mono + user_gc_interval
+                    try:
+                        self.cleanup_empty_users()
+                    except Exception:
+                        logger.exception("定期清理空用户空间出错")
 
         self._cleanup_thread = threading.Thread(target=_loop, daemon=True, name="seglabel-user-gc")
         self._cleanup_thread.start()

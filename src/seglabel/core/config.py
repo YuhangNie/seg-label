@@ -58,6 +58,10 @@ class Settings:
     empty_user_cleanup_interval_seconds: int = field(
         default_factory=lambda: int(os.getenv("SEGLABEL_CLEANUP_INTERVAL_SECONDS", "300"))
     )
+    # GPU 模型空闲自动卸载超时（秒，默认 300 = 5 分钟；<=0 表示不自动卸载）
+    model_idle_unload_seconds: int = field(
+        default_factory=lambda: int(os.getenv("SEGLABEL_MODEL_IDLE_UNLOAD_SECONDS", "300"))
+    )
 
     # 算法默认参数（高精度去泛光 FWHM + 4x 亚像素外轮廓）
     default_threshold: float = 0.50

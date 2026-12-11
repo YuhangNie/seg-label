@@ -20,9 +20,20 @@ def health(app_c: AppContainer = Depends(get_app_container)):
         "device": app_c.engine.device_str,
         "half": app_c.engine.half,
         "model_loaded": app_c.engine.is_loaded,
+        "model_idle_unload_seconds": app_c.settings.model_idle_unload_seconds,
         "weights_exists": (app_c.settings.weights_dir / "model.safetensors").is_file(),
         "active_users": len(app_c.list_users()),
         "empty_user_ttl_seconds": app_c.settings.empty_user_ttl_seconds,
+    }
+
+
+@router.post("/model/unload")
+def unload_model(app_c: AppContainer = Depends(get_app_container)):
+    """立即卸载 GPU 模型并释放显存（下次推理时自动重新加载）。"""
+    unloaded = app_c.engine.unload()
+    return {
+        "unloaded": unloaded,
+        "model_loaded": app_c.engine.is_loaded,
     }
 
 

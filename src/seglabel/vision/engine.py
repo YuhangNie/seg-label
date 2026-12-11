@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import gc
 import logging
 import threading
+import time
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
@@ -25,6 +27,7 @@ class BiRefNetEngine:
         self._model = None
         self._transform = None
         self._device: Optional[torch.device] = None
+        self._last_used_at: float = 0.0
         self._lock = threading.Lock()
 
     @property
@@ -39,6 +42,51 @@ class BiRefNetEngine:
             return "cuda:0" if torch.cuda.is_available() else "cpu"
         return self.requested_device
 
+    def _empty_cuda_cache_locked(self) -> None:
+        if self._device is not None and self._device.type == "cuda" and torch.cuda.is_available():
+            torch.cuda.empty_cache()
+            if hasattr(torch.cuda, "ipc_collect"):
+                torch.cuda.ipc_collect()
+
+    def release_cache(self) -> None:
+        """归还 PyTorch CUDA 缓存分配器中闲置的峰值显存块给驱动。"""
+        with self._lock:
+            self._empty_cuda_cache_locked()
+
+    def _unload_locked(self, reason: str = "") -> bool:
+        if self._model is None:
+            return False
+        dev = self._device
+        self._model = None
+        self._transform = None
+        self._last_used_at = 0.0
+        gc.collect()
+        self._empty_cuda_cache_locked()
+        suffix = f" ({reason})" if reason else ""
+        logger.info("BiRefNet 模型已从 %s 卸载并释放显存%s", dev, suffix)
+        return True
+
+    def unload(self) -> bool:
+        """主动卸载已加载的模型并释放显存（下次推理时自动按需重新加载）。"""
+        with self._lock:
+            return self._unload_locked(reason="手动卸载")
+
+    def unload_if_idle(self, idle_seconds: float) -> bool:
+        """若模型已空闲超过 idle_seconds 秒则自动卸载；推理进行中直接跳过不阻塞。"""
+        if idle_seconds <= 0:
+            return False
+        if not self._lock.acquire(blocking=False):
+            return False
+        try:
+            if self._model is None or self._last_used_at <= 0.0:
+                return False
+            idle_for = time.monotonic() - self._last_used_at
+            if idle_for < idle_seconds:
+                return False
+            return self._unload_locked(reason=f"空闲 {int(idle_for)}s 自动卸载")
+        finally:
+            self._lock.release()
+
     def ensure_loaded(self, half: Optional[bool] = None) -> None:
         with self._lock:
             self._ensure_loaded_locked(half=half)
@@ -46,6 +94,7 @@ class BiRefNetEngine:
     def _ensure_loaded_locked(self, half: Optional[bool] = None) -> None:
         target_half = self.half if half is None else bool(half)
         if self._model is not None and target_half == self.half:
+            self._last_used_at = time.monotonic()
             return
 
         if self._model is not None and target_half != self.half:
@@ -54,6 +103,8 @@ class BiRefNetEngine:
                 self._model = self._model.half() if self.half else self._model.float()
                 torch.backends.cuda.matmul.allow_tf32 = False
                 torch.backends.cudnn.allow_tf32 = False
+                self._empty_cuda_cache_locked()
+            self._last_used_at = time.monotonic()
             return
 
         if not (self.weights_dir / "model.safetensors").is_file():
@@ -93,23 +144,45 @@ class BiRefNetEngine:
         self._model = model
         self._device = device
         self.half = target_half
+        self._last_used_at = time.monotonic()
         logger.info("BiRefNet 加载完成")
 
-    def predict_probs_u8(self, bgr_frames: Sequence[np.ndarray], half: Optional[bool] = None) -> List[np.ndarray]:
+    def predict_probs_u8(
+        self,
+        bgr_frames: Sequence[np.ndarray],
+        half: Optional[bool] = None,
+        clear_cache: bool = True,
+    ) -> List[np.ndarray]:
         """对一批 BGR 图像推理，返回与原图同尺寸的 uint8 (0..255) 概率图列表（多线程/多用户安全）。"""
         if not bgr_frames:
             return []
         with self._lock:
             self._ensure_loaded_locked(half=half)
-            tensors = [
-                self._transform(Image.fromarray(cv2.cvtColor(f, cv2.COLOR_BGR2RGB)))
-                for f in bgr_frames
-            ]
-            batch = torch.stack(tensors).to(self._device)
-            if self.half:
-                batch = batch.half()
-            with torch.inference_mode():
-                preds = self._model(batch)[-1].sigmoid()[:, 0].float().cpu().numpy()
+            failed = False
+            tensors = None
+            batch = None
+            outputs = None
+            probs_t = None
+            try:
+                tensors = [
+                    self._transform(Image.fromarray(cv2.cvtColor(f, cv2.COLOR_BGR2RGB)))
+                    for f in bgr_frames
+                ]
+                batch = torch.stack(tensors).to(self._device)
+                if self.half:
+                    batch = batch.half()
+                with torch.inference_mode():
+                    outputs = self._model(batch)
+                    probs_t = outputs[-1].sigmoid()[:, 0].float()
+                    preds = probs_t.cpu().numpy()
+            except Exception:
+                failed = True
+                raise
+            finally:
+                del probs_t, outputs, batch, tensors
+                self._last_used_at = time.monotonic()
+                if clear_cache or failed:
+                    self._empty_cuda_cache_locked()
 
         results: List[np.ndarray] = []
         for pred, frame in zip(preds, bgr_frames):

@@ -103,6 +103,7 @@ class BatchSegmentService:
     def _run(self, targets: List[str], req: BatchStartRequest) -> None:
         started = time.perf_counter()
         processed = 0
+        used_gpu = False
         try:
             self.workspace.update_settings(
                 {
@@ -138,8 +139,11 @@ class BatchSegmentService:
                     need_infer_idx.append(i)
 
                 if need_infer_idx:
+                    used_gpu = True
                     self.engine.ensure_loaded(half=req.half)
-                    probs = self.engine.predict_probs_u8([frames[i] for i in need_infer_idx], half=req.half)
+                    probs = self.engine.predict_probs_u8(
+                        [frames[i] for i in need_infer_idx], half=req.half, clear_cache=False
+                    )
                     for i, prob_u8 in zip(need_infer_idx, probs):
                         cached_probs[i] = prob_u8
                         self.workspace.save_prob_u8(chunk[i], prob_u8)
@@ -202,6 +206,8 @@ class BatchSegmentService:
             with self._lock:
                 self.state["error"] = str(exc)
         finally:
+            if used_gpu:
+                self.engine.release_cache()
             self.workspace.flush_project_meta()
             with self._lock:
                 self.state["running"] = False

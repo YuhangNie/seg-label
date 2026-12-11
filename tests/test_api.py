@@ -309,6 +309,60 @@ class TestSegLabelAPI(unittest.TestCase):
         self.assertNotIn("ghost_new", remaining_uids)
         self.assertIn("zhangsan", remaining_uids)
 
+    def test_07_vram_cache_release_and_idle_unload(self):
+        import torch
+
+        hdr = {"X-User-Id": "vram_user"}
+        img_dir = str(PROJECT_ROOT / "data" / "images")
+        self.assertEqual(
+            self.client.post("/api/v1/sources/import-path", json={"path": img_dir}, headers=hdr).status_code, 200
+        )
+
+        # 触发一次推理以加载模型
+        r_seg = self.client.post(
+            "/api/v1/segment/single",
+            json={"image": "output_000000.jpg", "force_infer": True, "color_filter": "blue"},
+            headers=hdr,
+        )
+        self.assertEqual(r_seg.status_code, 200, r_seg.text)
+        engine = self.app.state.container.engine
+        self.assertTrue(engine.is_loaded)
+
+        # 刚推理完不应被空闲卸载
+        self.assertFalse(engine.unload_if_idle(idle_seconds=300))
+        self.assertTrue(engine.is_loaded)
+
+        # 模拟超过空闲超时，验证自动卸载并释放显存
+        alloc_before = torch.cuda.memory_allocated() if torch.cuda.is_available() else 0
+        engine._last_used_at = time.monotonic() - 600
+        self.assertTrue(engine.unload_if_idle(idle_seconds=300))
+        self.assertFalse(engine.is_loaded)
+        if torch.cuda.is_available():
+            # 模型权重 (~860MB) 应已完全释放，仅剩少量 cuBLAS/cuDNN 上下文工作区
+            self.assertGreater(alloc_before, 500 * 1024 * 1024)
+            self.assertLess(torch.cuda.memory_allocated(), 64 * 1024 * 1024)
+            self.assertLess(torch.cuda.memory_reserved(), 128 * 1024 * 1024)
+
+        # 卸载后再次推理可无缝自动重新加载
+        r_seg2 = self.client.post(
+            "/api/v1/segment/single",
+            json={"image": "output_000000.jpg", "force_infer": True, "color_filter": "blue"},
+            headers=hdr,
+        )
+        self.assertEqual(r_seg2.status_code, 200, r_seg2.text)
+        self.assertTrue(engine.is_loaded)
+
+        # 手动卸载 API 验证
+        r_u1 = self.client.post("/api/v1/model/unload")
+        self.assertEqual(r_u1.status_code, 200, r_u1.text)
+        self.assertTrue(r_u1.json()["unloaded"])
+        self.assertFalse(r_u1.json()["model_loaded"])
+
+        r_u2 = self.client.post("/api/v1/model/unload")
+        self.assertEqual(r_u2.status_code, 200, r_u2.text)
+        self.assertFalse(r_u2.json()["unloaded"])
+        self.assertFalse(r_u2.json()["model_loaded"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -233,7 +233,7 @@ class VideoService:
                     if not writer.isOpened():
                         raise OSError(f"无法创建输出视频: {out_path}")
 
-                probs = self.engine.predict_probs_u8(batch_frames, half=req.half)
+                probs = self.engine.predict_probs_u8(batch_frames, half=req.half, clear_cache=False)
                 last_vis = None
                 for frame, f_idx, prob_u8 in zip(batch_frames, batch_indices, probs):
                     if cancel_ev.is_set():
@@ -311,6 +311,7 @@ class VideoService:
             cap.release()
             if writer is not None:
                 writer.release()
+            self.engine.release_cache()
 
     def get_preview_frame_jpeg(self, job_id: str, frame_index: Optional[int] = None) -> bytes:
         """获取视频推理结果帧（推理中返回最新帧，完成后支持按索引精确逐帧拉取）。"""
