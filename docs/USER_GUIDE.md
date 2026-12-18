@@ -24,7 +24,7 @@
 ### 系统要求
 - **操作系统**：Linux（推荐 Ubuntu 20.04+），亦兼容 macOS / Windows WSL2
 - **Python**：`>= 3.10`
-- **硬件**：推荐 NVIDIA GPU（显存 `>= 8 GB`；RTX 4090 上 FP32 推理约 30~50 ms/张），也支持纯 CPU 模式
+- **硬件**：推荐 NVIDIA GPU（`BiRefNet_HR` `2048×2048` FP16 模式峰值显存约 `5.0 GB`，RTX 4090 实测约 `201 ms/张` / `~5 FPS`；FP32 模式约 `10.0 GB` / `~2 FPS`），也支持纯 CPU 模式
 
 ### 安装依赖
 
@@ -43,22 +43,26 @@ pip install fastapi "uvicorn[standard]" python-multipart pydantic numpy opencv-p
 
 ## 2. BiRefNet 模型下载指南
 
-本服务使用官方高精度前景分割模型 **`ZhengPeng7/BiRefNet`**，默认从本地目录 `models/birefnet/` 离线加载（不会在推理时联网）。
+本服务默认使用官方高分辨率通用分割模型 **`ZhengPeng7/BiRefNet_HR`**（`2048×2048` 原生分辨率，对小目标、运动模糊与暗场边缘锐度显著优于 `1024×1024` 版本），默认从本地目录 `models/birefnet_hr/` 离线加载（不会在推理时联网）。若目录不存在则自动回退到 `models/birefnet/`（`1024×1024`）。
 
 ### 官方链接
-- **Hugging Face 模型主页**：https://huggingface.co/ZhengPeng7/BiRefNet
-- **国内高速镜像主页**：https://hf-mirror.com/ZhengPeng7/BiRefNet
+- **Hugging Face 模型主页（推荐 HR 版）**：https://huggingface.co/ZhengPeng7/BiRefNet_HR
+- **国内高速镜像主页（推荐 HR 版）**：https://hf-mirror.com/ZhengPeng7/BiRefNet_HR
+- **旧版 1024 通用模型**：https://hf-mirror.com/ZhengPeng7/BiRefNet
 - **GitHub 官方代码库**：https://github.com/ZhengPeng7/BiRefNet
 - **论文（CAAI AIR 2024）**：https://arxiv.org/abs/2401.03407
 
 ### 方式 A：使用项目内置脚本一键下载（推荐）
 
 ```bash
-# 国内网络环境（使用 hf-mirror 镜像）
+# 国内网络环境（使用 hf-mirror 镜像下载 BiRefNet_HR）
 ./scripts/download_model.sh --mirror
 
 # 国际网络环境（HuggingFace 官方源）
 ./scripts/download_model.sh
+
+# 如需下载旧版 1024×1024 模型（models/birefnet/）
+./scripts/download_model.sh --v1 --mirror
 ```
 
 ### 方式 B：使用 `huggingface-cli` 命令行下载
@@ -67,7 +71,7 @@ pip install fastapi "uvicorn[standard]" python-multipart pydantic numpy opencv-p
 # 如需国内镜像，先设置环境变量：
 export HF_ENDPOINT=https://hf-mirror.com
 
-huggingface-cli download ZhengPeng7/BiRefNet --local-dir models/birefnet
+huggingface-cli download ZhengPeng7/BiRefNet_HR --local-dir models/birefnet_hr
 ```
 
 ### 方式 C：使用 Python `huggingface_hub` 下载
@@ -77,27 +81,27 @@ import os
 os.environ["HF_ENDPOINT"] = "https://hf-mirror.com"  # 国际网络可删去此行
 
 from huggingface_hub import snapshot_download
-snapshot_download(repo_id="ZhengPeng7/BiRefNet", local_dir="models/birefnet")
+snapshot_download(repo_id="ZhengPeng7/BiRefNet_HR", local_dir="models/birefnet_hr")
 ```
 
 ### 方式 D：使用 `git lfs` 克隆
 
 ```bash
 git lfs install
-git clone https://hf-mirror.com/ZhengPeng7/BiRefNet models/birefnet
+git clone https://hf-mirror.com/ZhengPeng7/BiRefNet_HR models/birefnet_hr
 # 或官方源：
-# git clone https://huggingface.co/ZhengPeng7/BiRefNet models/birefnet
+# git clone https://huggingface.co/ZhengPeng7/BiRefNet_HR models/birefnet_hr
 ```
 
 ### 权重目录完整性校验
 
-下载完成后，确认 `models/birefnet/` 目录下至少包含以下核心文件：
-- `model.safetensors`（核心模型权重，约 880 MB）
+下载完成后，确认 `models/birefnet_hr/` 目录下至少包含以下核心文件：
+- `model.safetensors`（核心模型权重，约 424 MB）
 - `config.json`
 - `birefnet.py`
 - `BiRefNet_config.py`
 
-> 如将模型存放在其他路径，启动时通过 `--weights /path/to/birefnet` 或环境变量 `SEGLABEL_WEIGHTS_DIR` 指定即可。
+> 如将模型存放在其他路径或切换回旧版 `models/birefnet`，启动时通过 `--weights /path/to/model` 或环境变量 `SEGLABEL_WEIGHTS_DIR` 指定即可；引擎会自动根据模型目录/配置匹配 `2048×2048` 或 `1024×1024` 分辨率。
 
 ---
 
@@ -122,10 +126,11 @@ PYTHONPATH=src uvicorn seglabel.main:app --host 0.0.0.0 --port 8765
 | :--- | :--- | :--- | :--- |
 | `--host` | `SEGLABEL_HOST` | `0.0.0.0` | 监听地址 |
 | `--port` | `SEGLABEL_PORT` | `8765` | 监听端口 |
-| `--weights` | `SEGLABEL_WEIGHTS_DIR` | `models/birefnet` | BiRefNet 本地权重目录 |
+| `--weights` | `SEGLABEL_WEIGHTS_DIR` | `models/birefnet_hr` | BiRefNet 本地权重目录（不存在时自动回退 `models/birefnet`） |
+| `--input-size` | `SEGLABEL_INPUT_SIZE` | 自动识别 | 推理输入边长（`BiRefNet_HR` 自动 `2048`，旧版自动 `1024`） |
 | `--workspace` | `SEGLABEL_WORKSPACE_DIR` | `workspace` | 运行时缓存、标注、上传与导出目录 |
 | `--device` | `SEGLABEL_DEVICE` | `auto` | 推理设备：`auto` / `cuda:0` / `cpu` |
-| `--half` | `SEGLABEL_HALF` | `false` | 开启 FP16 推理（默认 FP32 禁用 TF32 高精度） |
+| `--half` / `--fp32` | `SEGLABEL_HALF` | `HR` 默认 `true` | `BiRefNet_HR` 默认启用 FP16（5.0 GB 显存，IoU 0.968）；传 `--fp32` 可强制 FP32 全精度 |
 
 ### 远程服务器访问（SSH 端口转发）
 
@@ -214,7 +219,7 @@ SegLabel 支持团队多人同时访问同一台 GPU 服务器并严格隔离数
 
 ### 第 3 步：极少数异常帧高精度微调
 绝大多数帧在 FWHM 亚像素定边后无需手工改点；针对小目标漏检或特殊遮挡帧，提供以下工具：
-- **局部 ROI 高清重跑 (`R`)**：框选小目标/漏检区域 → 后端带上下文裁剪原图以 1024×1024 重跑 BiRefNet → 顶部浮层实时拖动 `粗阈值` 与 `FWHM` 滑块预览 → 按 `Enter` 确认添加。
+- **局部 ROI 高清重跑 (`R`)**：框选小目标/漏检区域 → 后端带上下文裁剪原图以当前模型原生高清分辨率（默认 `2048×2048`）重跑 BiRefNet → 顶部浮层实时拖动 `粗阈值` 与 `FWHM` 滑块预览 → 按 `Enter` 确认添加。
 - **画笔 / 橡皮 (`B` / `E`)**：用 `[` 和 `]` 调节笔刷半径；对选中实例补涂或擦除，**橡皮擦穿粘连目标时会自动拆分为两个独立实例**；未选中实例时画笔可直接绘制新实例。
 - **顶点微调 (`V`)**：滚轮无级放大至 2500% 查看单像素边界，拖拽顶点移动、双击边插入顶点、右键删除顶点。
 - **手绘多边形 (`P`)**：逐点绘制，双击或按 `Enter` 闭合，`Backspace` 撤回上一个点。
@@ -380,4 +385,4 @@ yolo segment train data=workspace/exports/yolo_<项目名>/data.yaml model=yolo1
 不会。每个导入的数据源会按路径哈希独立保存在 `workspace/projects/<名称_hash>/` 中，切换其他目录或重新打开同一目录都会自动恢复全部标注与概率缓存。
 
 **Q4：显存不足（OOM）怎么办？**  
-在批量处理或视频推理配置中将 `Batch Size` 设为 `1` 或 `2`，并将推理精度切换为 `FP16 快速`。
+在批量处理或视频推理配置中确认推理精度为 `FP16 快速（推荐）` 并将 `Batch Size` 设为 `1` 或 `2`（`BiRefNet_HR` 引擎内部也会自动做安全微批切分）；若显存低于 6 GB，可启动时通过 `--weights models/birefnet --input-size 1024 --half` 切换至轻量 1024 分辨率。

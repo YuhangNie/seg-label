@@ -63,7 +63,12 @@ class AppContainer:
 
     def __init__(self, settings: Settings):
         self.settings = settings
-        self.engine = BiRefNetEngine(settings.weights_dir, device=settings.device, half=settings.half)
+        self.engine = BiRefNetEngine(
+            settings.weights_dir,
+            device=settings.device,
+            half=settings.half,
+            input_size=settings.input_size,
+        )
         self.users_root = settings.workspace_dir.resolve() / "users"
         self.users_root.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()

@@ -8,8 +8,8 @@ from pydantic import BaseModel, Field
 
 class VideoJobStartRequest(BaseModel):
     video_id: str
-    batch_size: int = Field(4, ge=1, le=16)
-    half: bool = False
+    batch_size: int = Field(2, ge=1, le=16)
+    half: bool = True
     stride: int = Field(1, ge=1, le=30, description="抽帧步长（1 表示逐帧处理）")
     max_frames: Optional[int] = Field(None, ge=1, description="可选最大处理帧数，便于快速验证连续效果")
     start_frame: int = Field(0, ge=0)

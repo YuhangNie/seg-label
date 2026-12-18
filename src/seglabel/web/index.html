@@ -344,8 +344,8 @@
             <div class="control-block">
               <div class="control-label"><span>Batch / 精度</span></div>
               <select id="vidHalf" class="input-sm">
-                <option value="false">FP32 高精度</option>
-                <option value="true">FP16 快速</option>
+                <option value="true" selected>FP16 快速（推荐）</option>
+                <option value="false">FP32 全精度</option>
               </select>
             </div>
           </div>
@@ -472,12 +472,12 @@
           <div class="form-field"><label>结束索引</label><input type="number" id="batchEndIdx" value="100" min="1" /></div>
         </div>
         <div class="grid-2">
-          <div class="form-field"><label>Batch Size</label><input type="number" id="batchSize" value="4" min="1" max="16" /></div>
+          <div class="form-field"><label>Batch Size</label><input type="number" id="batchSize" value="2" min="1" max="16" /></div>
           <div class="form-field">
             <label>推理精度</label>
             <select id="batchHalf">
-              <option value="false">FP32 高精度</option>
-              <option value="true">FP16 快速</option>
+              <option value="true" selected>FP16 快速（推荐）</option>
+              <option value="false">FP32 全精度</option>
             </select>
           </div>
         </div>

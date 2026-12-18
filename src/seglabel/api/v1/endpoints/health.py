@@ -17,6 +17,8 @@ class RenameUserRequest(BaseModel):
 def health(app_c: AppContainer = Depends(get_app_container)):
     return {
         "status": "ok",
+        "model_name": app_c.engine.model_name,
+        "input_size": list(app_c.engine.input_size),
         "device": app_c.engine.device_str,
         "half": app_c.engine.half,
         "model_loaded": app_c.engine.is_loaded,
@@ -83,6 +85,8 @@ def rename_current_user(
     info.update(
         {
             "user_id": new_sess.user_id,
+            "model_name": new_sess.engine.model_name,
+            "input_size": list(new_sess.engine.input_size),
             "device": new_sess.engine.device_str,
             "half": new_sess.engine.half,
             "model_loaded": new_sess.engine.is_loaded,
@@ -98,6 +102,8 @@ def get_project(c: ServiceContainer = Depends(get_container)):
     info.update(
         {
             "user_id": c.user_id,
+            "model_name": c.engine.model_name,
+            "input_size": list(c.engine.input_size),
             "device": c.engine.device_str,
             "half": c.engine.half,
             "model_loaded": c.engine.is_loaded,

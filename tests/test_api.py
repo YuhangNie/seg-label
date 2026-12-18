@@ -19,11 +19,11 @@ class TestSegLabelAPI(unittest.TestCase):
     def setUpClass(cls):
         cls._tmp = Path(tempfile.mkdtemp(prefix="seglabel_test_", dir=str(PROJECT_ROOT / "workspace" if (PROJECT_ROOT / "workspace").exists() else PROJECT_ROOT)))
         settings = Settings(
-            weights_dir=PROJECT_ROOT / "models" / "birefnet",
+            weights_dir=PROJECT_ROOT / "models" / "birefnet_hr",
             workspace_dir=cls._tmp,
             data_dir=PROJECT_ROOT / "data",
             device="auto",
-            half=False,
+            half=True,
         )
         cls.app = create_app(settings)
         cls.client = TestClient(cls.app)
@@ -42,6 +42,8 @@ class TestSegLabelAPI(unittest.TestCase):
         health = self.client.get("/api/v1/health").json()
         self.assertEqual(health["status"], "ok")
         self.assertTrue(health["weights_exists"])
+        self.assertEqual(health["model_name"], "BiRefNet_HR")
+        self.assertEqual(health["input_size"], [2048, 2048])
 
         proj = self.client.get("/api/v1/project").json()
         self.assertFalse(proj["ready"])
@@ -338,8 +340,8 @@ class TestSegLabelAPI(unittest.TestCase):
         self.assertTrue(engine.unload_if_idle(idle_seconds=300))
         self.assertFalse(engine.is_loaded)
         if torch.cuda.is_available():
-            # 模型权重 (~860MB) 应已完全释放，仅剩少量 cuBLAS/cuDNN 上下文工作区
-            self.assertGreater(alloc_before, 500 * 1024 * 1024)
+            # 模型权重（FP16 ~460MB / FP32 ~860MB）应已完全释放，仅剩少量 cuBLAS/cuDNN 上下文工作区
+            self.assertGreater(alloc_before, 350 * 1024 * 1024)
             self.assertLess(torch.cuda.memory_allocated(), 64 * 1024 * 1024)
             self.assertLess(torch.cuda.memory_reserved(), 128 * 1024 * 1024)
 

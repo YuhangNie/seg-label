@@ -194,7 +194,7 @@ window.VideoStudio = (() => {
       const maxF = $("vidMaxFrames").value.trim();
       const payload = {
         video_id: vstate.selectedVideoId,
-        batch_size: 4,
+        batch_size: 2,
         half: $("vidHalf").value === "true",
         stride: parseInt($("vidStride").value, 10) || 1,
         start_frame: parseInt($("vidStartFrame").value, 10) || 0,

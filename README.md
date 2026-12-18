@@ -2,9 +2,9 @@
 
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-Web%20Studio-059669.svg)](https://fastapi.tiangolo.com/)
-[![Model: BiRefNet](https://img.shields.io/badge/Model-ZhengPeng7%2FBiRefNet-f59e0b.svg)](https://huggingface.co/ZhengPeng7/BiRefNet)
+[![Model: BiRefNet_HR](https://img.shields.io/badge/Model-ZhengPeng7%2FBiRefNet__HR-f59e0b.svg)](https://huggingface.co/ZhengPeng7/BiRefNet_HR)
 
-**SegLabel** 是一个面向高精度实例分割任务设计的工程化 Web 标注与视频连续推理平台。它以 **BiRefNet** 作为高精度前景分割基座，结合 **物理光强半峰去泛光定边（Optical FWHM）+ 4× 亚像素外轮廓提取** 算法，解决暗场发光目标的泛光虚胖与跨帧标注一致性难题，并支持多人并发隔离与一键导出标准 **Ultralytics YOLO-seg** 数据集。
+**SegLabel** 是一个面向高精度实例分割任务设计的工程化 Web 标注与视频连续推理平台。它默认以 **`BiRefNet_HR`（2048×2048 高分辨率通用版）** 作为前景分割基座，结合 **物理光强半峰去泛光定边（Optical FWHM）+ 4× 亚像素外轮廓提取** 算法，解决暗场发光目标的泛光虚胖与跨帧标注一致性难题，并支持多人并发隔离与一键导出标准 **Ultralytics YOLO-seg** 数据集。
 
 > 详细图文操作教程、调参指南、API 示例与快捷键速查请参阅完整文档：**[docs/USER_GUIDE.md](docs/USER_GUIDE.md)**。
 
@@ -67,7 +67,8 @@
 │   ├── download_model.sh           # 一键下载 BiRefNet 模型权重（支持国内镜像）
 │   └── serve.sh                    # 一键启动 Web 服务脚本
 ├── models/
-│   └── birefnet/                   # BiRefNet 本地权重目录（不纳入 git 追踪）
+│   ├── birefnet_hr/                # BiRefNet_HR (2048×2048) 默认本地权重目录（不纳入 git 追踪）
+│   └── birefnet/                   # 可选：BiRefNet v1 (1024×1024) 权重目录（不纳入 git 追踪）
 ├── data/                           # 本地数据集目录（可选，不纳入 git 追踪）
 │   ├── images/
 │   └── videos/
@@ -99,41 +100,46 @@ pip install torch torchvision
 pip install -e .
 ```
 
-### 2. 下载 BiRefNet 模型权重
+### 2. 下载 BiRefNet_HR 模型权重
 
-模型来源于官方仓库 **[ZhengPeng7/BiRefNet](https://huggingface.co/ZhengPeng7/BiRefNet)**（国内镜像：[hf-mirror.com/ZhengPeng7/BiRefNet](https://hf-mirror.com/ZhengPeng7/BiRefNet)），需放置于 `models/birefnet/` 目录下。
+默认模型为官方高分辨率通用版 **[ZhengPeng7/BiRefNet_HR](https://huggingface.co/ZhengPeng7/BiRefNet_HR)**（国内镜像：[hf-mirror.com/ZhengPeng7/BiRefNet_HR](https://hf-mirror.com/ZhengPeng7/BiRefNet_HR)，原生推理分辨率 `2048×2048`），需放置于 `models/birefnet_hr/` 目录下；亦完全兼容旧版 `ZhengPeng7/BiRefNet`（`models/birefnet/`，`1024×1024`），引擎会根据权重目录自动匹配分辨率。
 
 **方式一：使用内置脚本一键下载（推荐）**
 ```bash
-# 国内网络（自动使用 https://hf-mirror.com 镜像）
+# 国内网络（自动使用 https://hf-mirror.com 镜像下载 BiRefNet_HR）
 ./scripts/download_model.sh --mirror
 
 # 国际网络（HuggingFace 官方源）
 ./scripts/download_model.sh
+
+# 如需下载旧版 1024×1024 模型（models/birefnet/）
+./scripts/download_model.sh --v1 --mirror
 ```
 
 **方式二：使用 `huggingface-cli` 下载**
 ```bash
 export HF_ENDPOINT=https://hf-mirror.com   # 国际网络可忽略此行
-huggingface-cli download ZhengPeng7/BiRefNet --local-dir models/birefnet
+huggingface-cli download ZhengPeng7/BiRefNet_HR --local-dir models/birefnet_hr
 ```
 
 **方式三：使用 `git lfs` 克隆**
 ```bash
 git lfs install
-git clone https://hf-mirror.com/ZhengPeng7/BiRefNet models/birefnet
+git clone https://hf-mirror.com/ZhengPeng7/BiRefNet_HR models/birefnet_hr
 ```
 
-下载完成后确认 `models/birefnet/model.safetensors`、`config.json`、`birefnet.py`、`BiRefNet_config.py` 均已就位。
+下载完成后确认 `models/birefnet_hr/model.safetensors`（约 424 MB）、`config.json`、`birefnet.py`、`BiRefNet_config.py` 均已就位。
 
 ### 3. 启动 Web 服务
 
-无需传入目录参数，直接启动：
+无需传入目录参数，直接启动（检测到 `models/birefnet_hr/` 时自动使用 **`2048×2048 + FP16`**，RTX 4090 实测约 `201 ms/张` / `5.0 GB` 显存，与 FP32 掩码 IoU 达 `0.968`）：
 
 ```bash
 ./scripts/serve.sh
-# 或指定端口 / FP16
+# 或指定端口 / 强制 FP32 / 切换旧版 1024 模型
 PYTHONPATH=src python3 -m seglabel --port 8765
+PYTHONPATH=src python3 -m seglabel --port 8765 --fp32
+PYTHONPATH=src python3 -m seglabel --port 8765 --weights models/birefnet
 # 或通过 uvicorn
 PYTHONPATH=src uvicorn seglabel.main:app --host 0.0.0.0 --port 8765
 ```

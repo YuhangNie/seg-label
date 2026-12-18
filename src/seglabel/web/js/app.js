@@ -249,7 +249,10 @@
     updateGlobalStats(proj.stats);
 
     if (proj.device) {
-      $("devicePill").textContent = `${proj.device}${proj.half ? " FP16" : " FP32"}`;
+      const modelTag = proj.model_name
+        ? `${proj.model_name}${Array.isArray(proj.input_size) && proj.input_size[0] ? ` ${proj.input_size[0]}` : ""} · `
+        : "";
+      $("devicePill").textContent = `${modelTag}${proj.device}${proj.half ? " FP16" : " FP32"}`;
     }
 
     $("sourceDot").classList.toggle("ready", state.ready);
@@ -1332,7 +1335,7 @@
           mode: $("batchMode").value,
           start_idx: parseInt($("batchStartIdx").value, 10) || 0,
           end_idx: parseInt($("batchEndIdx").value, 10) || null,
-          batch_size: parseInt($("batchSize").value, 10) || 4,
+          batch_size: parseInt($("batchSize").value, 10) || 2,
           half: $("batchHalf").value === "true",
           overwrite_prob: $("batchOverwriteProb").checked,
           threshold: parseFloat($("batchThreshold").value) || 0.5,

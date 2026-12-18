@@ -46,8 +46,8 @@ class BatchStartRequest(BaseModel):
     mode: str = "unsegmented"  # unsegmented | cached_reextract | range | all
     start_idx: int = 0
     end_idx: Optional[int] = None
-    batch_size: int = Field(4, ge=1, le=16)
-    half: bool = False
+    batch_size: int = Field(2, ge=1, le=16)
+    half: bool = True
     overwrite_prob: bool = False
     threshold: float = Field(0.5, ge=0.01, le=0.99)
     min_area: int = Field(60, ge=1)

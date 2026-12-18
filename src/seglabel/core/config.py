@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
@@ -24,15 +24,50 @@ DEFAULT_CLASSES: List[Dict[str, object]] = [
 ]
 
 
+def _is_hr_weights_dir(weights_dir: Path) -> bool:
+    name_l = weights_dir.name.lower()
+    if "hr" in name_l or "2k" in name_l:
+        return True
+    cfg_file = weights_dir / "config.json"
+    if cfg_file.is_file():
+        try:
+            text = cfg_file.read_text(encoding="utf-8", errors="ignore").lower()
+            if "birefnet_hr" in text or "birefnet-hr" in text:
+                return True
+        except OSError:
+            pass
+    return False
+
+
 def _default_weights_dir() -> Path:
     env_val = os.getenv("SEGLABEL_WEIGHTS_DIR")
     if env_val:
         return Path(env_val).expanduser().resolve()
-    canonical = PROJECT_ROOT / "models" / "birefnet"
-    if canonical.exists():
-        return canonical
+    hr_dir = PROJECT_ROOT / "models" / "birefnet_hr"
+    if (hr_dir / "model.safetensors").is_file():
+        return hr_dir
+    v1_dir = PROJECT_ROOT / "models" / "birefnet"
+    if (v1_dir / "model.safetensors").is_file():
+        return v1_dir
     legacy = PROJECT_ROOT / "BiRefNet" / "weights"
-    return legacy if legacy.exists() else canonical
+    if legacy.exists():
+        return legacy
+    return hr_dir
+
+
+def _default_input_size() -> Optional[int]:
+    env_val = os.getenv("SEGLABEL_INPUT_SIZE")
+    if env_val:
+        return int(env_val)
+    return None
+
+
+def _default_half() -> bool:
+    env_val = os.getenv("SEGLABEL_HALF")
+    if env_val is not None and env_val != "":
+        return env_val.lower() in ("1", "true", "yes")
+    # BiRefNet_HR (2048x2048) 默认使用 FP16（4090 上 5.0 GB 显存、~5 FPS，与 FP32 IoU=0.968）
+    return _is_hr_weights_dir(_default_weights_dir())
 
 
 def _default_workspace_dir() -> Path:
@@ -50,7 +85,8 @@ class Settings:
     workspace_dir: Path = field(default_factory=_default_workspace_dir)
     data_dir: Path = field(default_factory=lambda: (PROJECT_ROOT / "data").resolve())
     device: str = field(default_factory=lambda: os.getenv("SEGLABEL_DEVICE", "auto"))
-    half: bool = field(default_factory=lambda: os.getenv("SEGLABEL_HALF", "0").lower() in ("1", "true", "yes"))
+    input_size: Optional[int] = field(default_factory=_default_input_size)
+    half: bool = field(default_factory=_default_half)
     # 未导入任何数据源的空用户空间自动清理超时（秒，默认 1800 = 30 分钟）
     empty_user_ttl_seconds: int = field(
         default_factory=lambda: int(os.getenv("SEGLABEL_EMPTY_USER_TTL_SECONDS", "1800"))
